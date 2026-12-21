@@ -9,7 +9,7 @@ export interface ArtifactFileJson {
 }
 
 const MAX_PATH_LENGTH = 512
-const MAX_FILES_PER_VERSION = 500
+export const MAX_FILES_PER_VERSION = 500
 const MAX_FILE_BYTES = 10 * 1024 * 1024
 const ENTRY_PAGE_PATH = 'index.html'
 const CONTENT_TYPE_BY_EXTENSION: Record<string, string> = {
@@ -37,7 +37,11 @@ export class ArtifactFileJson {
     const isNonEmptyList = Array.isArray(filesJson) && filesJson.length > 0
     if (!isNonEmptyList) throw HttpError.badRequest('files must be a non-empty array')
     if (filesJson.length > MAX_FILES_PER_VERSION) throw HttpError.badRequest(`a version may have at most ${MAX_FILES_PER_VERSION} files`)
-    const files = filesJson.map(fileJson => ArtifactFileJson.#fileFrom(fileJson))
+    return ArtifactFileJson.validate(filesJson.map(fileJson => ArtifactFileJson.fileFrom(fileJson)))
+  }
+
+  static validate(files: ArtifactFile[]): ArtifactFile[] {
+    if (files.length > MAX_FILES_PER_VERSION) throw HttpError.badRequest(`a version may have at most ${MAX_FILES_PER_VERSION} files`)
     const paths = files.map(file => file.path)
     const hasDuplicatePath = new Set(paths).size !== paths.length
     if (hasDuplicatePath) throw HttpError.badRequest('each file path may appear only once')
@@ -45,16 +49,29 @@ export class ArtifactFileJson {
     return files
   }
 
+  static isText(file: ArtifactFile): boolean {
+    return TEXT_CONTENT_TYPES.some(textType => file.contentType.startsWith(textType))
+  }
+
+  /** Keep a BOM and every line ending intact when reading a range or replacing literal text. */
+  static editableText(file: ArtifactFile): string {
+    if (!ArtifactFileJson.isText(file)) throw HttpError.badRequest(`${file.path} is not a text file`)
+    try {
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.body)
+    } catch {
+      throw HttpError.badRequest(`${file.path} is not valid UTF-8`)
+    }
+  }
+
   static toJson(file: ArtifactFile): ArtifactFileJson {
-    const isText = TEXT_CONTENT_TYPES.some(textType => file.contentType.startsWith(textType))
-    if (isText) return { path: file.path, contentType: file.contentType, encoding: 'utf8', content: new TextDecoder().decode(file.body) }
+    if (ArtifactFileJson.isText(file)) return { path: file.path, contentType: file.contentType, encoding: 'utf8', content: new TextDecoder().decode(file.body) }
     return { path: file.path, contentType: file.contentType, encoding: 'base64', content: ArtifactFileJson.#base64Of(file.body) }
   }
 
-  static #fileFrom(fileJson: unknown): ArtifactFile {
+  static fileFrom(fileJson: unknown): ArtifactFile {
     if (typeof fileJson !== 'object' || fileJson === null) throw HttpError.badRequest('each file must be an object')
     const { path, content, encoding, contentType } = fileJson as Record<string, unknown>
-    const validPath = ArtifactFileJson.#validPath(path)
+    const validPath = ArtifactFileJson.validPath(path)
     if (typeof content !== 'string') throw HttpError.badRequest(`${validPath}: content must be a string`)
     const body = ArtifactFileJson.#bodyOf(validPath, content, encoding)
     if (body.byteLength > MAX_FILE_BYTES) throw HttpError.tooLarge(`${validPath}: a file may be at most ${MAX_FILE_BYTES / 1024 / 1024} MB`)
@@ -62,7 +79,7 @@ export class ArtifactFileJson {
   }
 
   // R2 keys are opaque, but a path that leaves its folder would mislead every relative link in the page.
-  static #validPath(path: unknown): string {
+  static validPath(path: unknown): string {
     if (typeof path !== 'string' || path.length === 0 || path.length > MAX_PATH_LENGTH) {
       throw HttpError.badRequest(`file path must be 1 to ${MAX_PATH_LENGTH} characters`)
     }

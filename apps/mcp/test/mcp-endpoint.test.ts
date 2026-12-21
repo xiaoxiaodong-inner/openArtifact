@@ -67,7 +67,7 @@ describe('McpEndpoint', () => {
 
     expect(await initialize.json()).toMatchObject({ result: { protocolVersion: '2025-03-26', serverInfo: { name: 'open-artifact' }, capabilities: { tools: {} }, instructions: expect.stringContaining('list_my_comments') } })
     expect(initialized.status).toBe(202)
-    expect(fakeApp.calls[0]).toMatchObject({ method: 'GET', url: 'http://app.test/api/artifacts', authorization: TOKEN, agentClient: 'Claude Code' })
+    expect(fakeApp.calls[0]).toMatchObject({ method: 'GET', url: 'http://app.test/api/artifacts?limit=20&offset=0', authorization: TOKEN, agentClient: 'Claude Code' })
   })
 
   it('offers its newest protocol version to a client asking for an unknown one', async () => {
@@ -76,12 +76,46 @@ describe('McpEndpoint', () => {
     expect(((await response.json()) as { result: { protocolVersion: string } }).result.protocolVersion).toBe('2025-06-18')
   })
 
-  it('lists the eight tools with input schemas', async () => {
+  it('lists the tools with input schemas', async () => {
     const response = await rpc(mcpEndpoint(new FakeApp()), { jsonrpc: '2.0', id: 2, method: 'tools/list' })
     const { result } = (await response.json()) as { result: { tools: { name: string; inputSchema: { type: string } }[] } }
 
-    expect(result.tools.map(tool => tool.name)).toEqual(['publish', 'update', 'read', 'list', 'list_my_comments', 'list_comments', 'reply_comment', 'get_guide'])
+    expect(result.tools.map(tool => tool.name)).toEqual(['publish', 'update', 'inspect', 'read', 'patch', 'list', 'list_my_comments', 'list_comments', 'reply_comment', 'get_guide'])
     expect(result.tools.every(tool => tool.inputSchema.type === 'object')).toBe(true)
+  })
+
+  it('paginates and strips verbose workspace metadata from list', async () => {
+    const artifacts = Array.from({ length: 20 }, (_, i) => ({
+      artifactId: 'b8724013-b2c6-47b1-a64f-7e59c2aab722', title: 'Quarterly report ' + i, version: 2,
+      url: 'https://example.com/a/quarterly-report-k7f3q9x2m4ab', permissions: { canEdit: true, canComment: true }, author: { name: 'Me' },
+    }))
+    const fakeApp = new FakeApp(Response.json({ artifacts, total: 45, hasMore: true }))
+    const endpoint = mcpEndpoint(fakeApp)
+    const result = await callTool(endpoint, 'list', { q: 'Q1 & Q2', offset: 20 })
+    expect(fakeApp.calls[0]?.url).toBe('http://app.test/api/artifacts?limit=20&offset=20&q=Q1+%26+Q2')
+    const raw = result.content[0]!.text
+    expect(new TextEncoder().encode(raw).length).toBeLessThan(5000)
+    expect(JSON.parse(raw)).toMatchObject({ total: 45, nextOffset: 40, hasMore: true })
+    expect(JSON.parse(raw).artifacts[0]).toMatchObject({ canEdit: true })
+    expect(raw).not.toContain('author')
+    expect((await callTool(endpoint, 'list', { limit: -1 })).isError).toBe(true)
+    expect(fakeApp.calls).toHaveLength(1)
+  })
+
+  it('inspects, reads selected paths and forwards patches without expanding the files', async () => {
+    const fakeApp = new FakeApp(Response.json({ files: [] }), Response.json({ files: [] }), Response.json({ version: 4 }))
+    const endpoint = mcpEndpoint(fakeApp)
+    const artifactId = 'https://example.com/a/report-k7f3q9x2m4ab'
+    await callTool(endpoint, 'inspect', { artifactId, version: 3 })
+    await callTool(endpoint, 'read', { artifactId, paths: ['a & b.js'], startLine: 2, endLine: 4 })
+    const changes = { baseVersion: 3, edits: [{ path: 'index.html', target: 'old', replacement: 'new' }], note: 'Revise title' }
+    await callTool(endpoint, 'patch', { artifactId, ...changes })
+    const path = 'http://app.test/api/artifacts/report-k7f3q9x2m4ab'
+    expect(fakeApp.calls[0]?.url).toBe(path + '/inspect?version=3')
+    expect(fakeApp.calls[1]?.url).toBe(path + '?path=a+%26+b.js&startLine=2&endLine=4')
+    expect(fakeApp.calls[2]).toMatchObject({ method: 'PATCH', url: path + '/version', body: changes })
+    expect((await callTool(endpoint, 'read', { artifactId, paths: [] })).isError).toBe(true)
+    expect(fakeApp.calls).toHaveLength(3)
   })
 
   it('publishes through the app and hands back the link', async () => {
@@ -105,7 +139,7 @@ describe('McpEndpoint', () => {
     const { result } = (await toolList.json()) as { result: { tools: { name: string; inputSchema: { properties: Record<string, unknown> } }[] } }
 
     expect(fakeApp.calls.map(call => (call.body as { note?: string }).note)).toEqual(['按评论补上第 3 节的连线', '第一版'])
-    expect(result.tools.filter(tool => 'note' in tool.inputSchema.properties).map(tool => tool.name)).toEqual(['publish', 'update'])
+    expect(result.tools.filter(tool => 'note' in tool.inputSchema.properties).map(tool => tool.name)).toEqual(['publish', 'update', 'patch'])
   })
 
   it('offers a slug for the link on publish and update, and passes it to the app', async () => {

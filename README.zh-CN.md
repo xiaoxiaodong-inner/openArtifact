@@ -50,6 +50,24 @@ artifact 都放在工作区里。一个工作区可以只有一个人，也可�
 
 3. 让 agent 发布点什么。不支持 MCP 的 agent 可以用 http://localhost:8787/llms.txt 里说明的 HTTP API。
 
+## 本地发布与增量编辑
+
+已有 HTML 或构建好的目录时，在仓库根目录用 Node.js 22+ 安装 `oa`。将个人 API token 通过环境变量 `OA_TOKEN` 提供给 CLI，`OA_ORIGIN` 指向 app。
+
+```sh
+npm install -g ./cli
+export OA_ORIGIN=http://localhost:8787
+oa publish ./report.html --title "季度报告" --slug quarterly-sales-report --json
+oa publish ./dist --title "销售看板" --dry-run
+oa update ./dist --id "$ARTIFACT_ID" --base-version 3 --note "更新图表" --timing
+```
+
+单文件会命名为 `index.html`。目录必须包含 `index.html`，会递归上传所有普通文件，跳过隐藏项和 `node_modules`，拒绝符号链接。请只选择准备发布的目录。`--dry-run` 仅在本机列出文件与请求大小，无需 token。`update` 会替换整套文件，使用实际读到的版本号。默认只输出 URL，`--json` 输出完整结果，`--timing` 将耗时写入 stderr。
+
+远程 MCP 可用 `list({q, limit, offset})` 搜索，每页默认 20 条。已有链接时，从 `inspect` 获取文件清单，用 `read` 指定 `paths` 或单个文本文件的行范围，再用 `patch` 提交修改。每次成功的 patch 仍保存完整版本并计入配额。详见实例的 `/llms.txt`。
+
+`pnpm bench:publish` 在本地 Workers、D1 和 R2 中对比约 40 KB 页面的 POST、PUT 与 PATCH，输出请求字节数和分阶段 P50、P95。结果不含外网、LLM 生成与 Viewer 渲染时间。
+
 ## 检查
 
 ```sh

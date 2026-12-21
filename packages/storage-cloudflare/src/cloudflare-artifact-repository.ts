@@ -176,6 +176,21 @@ export class CloudflareArtifactRepository implements ArtifactRepository {
     return this.readVersion(artifactId, currentVersion)
   }
 
+  async listVersionFiles(artifactId: string, version: number) {
+    const { results } = await this.#db
+      .prepare(
+        `SELECT f.path, f.content_type AS contentType, f.size_bytes AS sizeBytes
+         FROM artifact_versions v
+         JOIN artifact_files f ON f.artifact_id = v.artifact_id AND f.upload_id = v.upload_id
+         JOIN artifacts a ON a.id = v.artifact_id AND a.removed_at IS NULL
+         JOIN workspaces w ON w.id = a.workspace_id AND w.deleted_at IS NULL
+         WHERE v.artifact_id = ? AND v.version = ? ORDER BY f.path`,
+      )
+      .bind(artifactId, version)
+      .all<{ path: string; contentType: string; sizeBytes: number }>()
+    return results
+  }
+
   async readVersion(artifactId: string, version: number): Promise<ArtifactVersionContent | null> {
     const versionRow = await this.#versionRow(artifactId, version)
     if (!versionRow) return null

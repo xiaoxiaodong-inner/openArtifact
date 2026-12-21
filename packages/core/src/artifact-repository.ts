@@ -162,6 +162,8 @@ export interface ArtifactRepository extends ArtifactFileSource {
    */
   publishOnTopOf(artifactId: string, baseVersion: number, publication: Publication): Promise<PublishResult>
   readCurrentVersion(artifactId: string): Promise<ArtifactVersionContent | null>
+  /** The file manifest only, without downloading any objects. */
+  listVersionFiles(artifactId: string, version: number): Promise<{ path: string; contentType: string; sizeBytes: number }[]>
   readVersion(artifactId: string, version: number): Promise<ArtifactVersionContent | null>
   /**
    * Finds removed artifacts too; access rules decide who may still act on them. Every read leaves out the artifacts

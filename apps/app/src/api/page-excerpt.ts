@@ -50,7 +50,8 @@ export class PageExcerpt {
   #openParagraph: { text: string; inMain: boolean } | null = null
 
   #readParagraph(paragraph: Element) {
-    if (this.#proseBlockers > 0) return
+    // Once a candidate wins, later paragraphs can only improve it by being inside main/article.
+    if (this.#proseBlockers > 0 || this.#description || this.#firstInMain || (this.#firstAnywhere && !this.#mainDepth)) return
     const openParagraph = { text: '', inMain: this.#mainDepth > 0 }
     this.#openParagraph = openParagraph
     paragraph.onEndTag(() => {

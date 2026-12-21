@@ -41,6 +41,7 @@ export default /** @satisfies {import('../messages').Messages['settings']} */ ({
         codex: 'Add to ~/.codex/config.toml:',
         cursor: 'Add to .cursor/mcp.json in your project, or to ~/.cursor/mcp.json for every project:',
         'gemini-cli': 'Add to ~/.gemini/settings.json:',
+        cli: 'With Node 22+, run npm install -g ./cli in the Open Artifact repository. Set OA_TOKEN to the token above in your environment. Preview the files with --dry-run before publishing.',
         http: 'Try publishing a page:',
       },
       sampleClient: 'my script',

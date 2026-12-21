@@ -44,6 +44,7 @@ export default {
         codex: '加到 ~/.codex/config.toml：',
         cursor: '加到项目里的 .cursor/mcp.json，或者全局的 ~/.cursor/mcp.json：',
         'gemini-cli': '加到 ~/.gemini/settings.json：',
+        cli: '使用 Node 22 或以上版本，在 Open Artifact 仓库运行 npm install -g ./cli。将上方的 token 设为环境变量 OA_TOKEN。发布前可用 --dry-run 检查文件清单。',
         http: '发布一个页面试试：',
       },
       sampleClient: '我的脚本',

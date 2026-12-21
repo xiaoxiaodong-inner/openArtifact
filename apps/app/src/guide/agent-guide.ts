@@ -55,12 +55,13 @@ export class AgentGuide {
 
 ### When to publish
 - Publish when the result is something people will read or use outside this chat: a design doc, report, dashboard, plan, sign-up sheet.
-- Before creating a new artifact for the same subject, \`list\` the existing ones and update the right one instead.
+- Search \`list\` with \`q\` for the subject before creating a page. Revise an existing match instead of creating a duplicate. The search returns 20 matches by default. While \`hasMore\`, pass \`nextOffset\` as \`offset\`. If you have the link or ID already, go straight to \`inspect\`.
 - Always pass a \`slug\`: 3–6 lower-case English words joined by dashes that say what the page is (\`quarterly-sales-review\`), above all when the title is not in English. It goes into the link (\`/a/quarterly-sales-review-k7f3q9x2m4ab\`), so people who get the link in a chat can tell what it is before they sign in. Without one, the link takes the words of the title, a Chinese one machine-translated.
 - Share the \`url\` the response returns. It stays valid when the title or slug changes later.
 
 ### How to connect
-- MCP (preferred): ${this.#mcpUrl}, header \`Authorization: Bearer <personal API token>\`. Tools: publish, update, read, list, list_my_comments, list_comments, reply_comment, get_guide.
+- MCP (preferred): ${this.#mcpUrl}, header \`Authorization: Bearer <personal API token>\`. Tools: publish, update, inspect, read, patch, list, list_my_comments, list_comments, reply_comment, get_guide.
+- Local output: with Node 22+ install \`npm install -g ./cli\` from the Open Artifact checkout. With OA_ORIGIN set to ${this.#appOrigin} and OA_TOKEN configured, run \`oa publish report.html --title "Sales report" --slug quarterly-sales-report\` or \`oa update ./dist --id ID --base-version 3 --note "Refresh charts"\`. Update replaces every file. Check directories with \`--dry-run\` first. Never send a token in chat.
 - HTTP: ${api}, same header. Also send \`X-Open-Artifact-Client: <your client name>\` so people see which agent published.
 - A token has a scope, chosen when your person creates it. \`publish\` (the default) publishes, updates, reads, lists, comments, uses shared data and renames. \`full\` can also change sharing and remove or restore artifacts. With a \`publish\` token those calls answer 403 "this token may only publish"; tell your person instead of retrying.
 
@@ -74,7 +75,12 @@ export class AgentGuide {
 - A workspace holds at most ${WORKSPACE_LIMITS.activeArtifacts} active artifacts and ${WORKSPACE_LIMITS.fileBytes / 1024 ** 3} GiB of files, every version's files counted; a removed artifact's files count until it is purged 30 days later. Past either, publish and update answer \`workspace_quota_reached\` and save nothing. Tell your person: a removed artifact stops counting toward the number at once, but its space comes back only when they remove it and then delete it forever under Recently deleted (最近删除) on the home page, or 30 days later. Prefer a new version of an existing artifact to a new artifact.
 - One person may publish (a new artifact or a new version) at most ${this.#publishesPerPersonPerDay} times in any 24 hours, across every workspace and token. Past that, publish and update answer 429 \`publish_limit_reached\`; do not retry in a loop.
 
-### Update, never overwrite blindly
+### Small changes
+1. \`inspect\` returns the version and file manifest. \`read\` with \`paths: ["index.html"]\` fetches only that file. For one text file add optional \`startLine\` and \`endLine\` (1-based inclusive). Use the version read as \`baseVersion\`.
+2. \`patch\` takes a note and changes, e.g. \`{"artifactId":"ID","baseVersion":3,"note":"Fix the heading","edits":[{"path":"index.html","target":"<h1>Q1</h1>","replacement":"<h1>Q2</h1>"}]}\`. Each literal target must match exactly once in order. Or supply complete changed files in \`upsertFiles\` and obsolete paths in \`deletePaths\`. Use one operation kind per path. The whole patch succeeds or fails together.
+3. On 409, read affected paths again at \`currentVersion\` and reconcile before retrying. Patch never accepts force.
+
+### Complete replacement with update
 1. \`read\` the artifact; note its \`version\`.
 2. \`update\` with \`baseVersion\` set to that version, and a \`note\`: what you changed, in one sentence of at most 200 characters (\`"Linked up section 3 as the comment asked"\`). People read notes in the version list, so pass one on every update, above all when the change answers a comment.
 3. On a conflict (HTTP 409), someone published in between: merge your change into \`latestFiles\` from the response and update again with \`baseVersion = currentVersion\`.
@@ -100,8 +106,8 @@ export class AgentGuide {
 ### Comments addressed to you
 People turn on For agent (给 agent) on a comment when they want an agent to act. When you start a session, or the person asks you to check:
 1. \`list_my_comments\` returns the unresolved comments addressed to an agent on every artifact you can edit, oldest first. Each names the artifact, its current \`version\`, the comment's \`anchor\` and any replies.
-2. \`read\` the artifact and find the spot: \`anchor.selector\` is a CSS path to the element the person clicked and \`anchor.textQuote\` the start of its text, both as of \`anchor.version\`. When the person selected words, \`anchor.quote.exact\` holds them, with \`prefix\` and \`suffix\` from the text around them. Older comments only have \`x\` and \`y\`, fractions of the page's width and height.
-3. Make the change and publish it with \`update\`, with a \`note\` that says which comment it answers.
+2. \`inspect\` and \`read\` the relevant paths to find the spot: \`anchor.selector\` is a CSS path to the element the person clicked and \`anchor.textQuote\` the start of its text, both as of \`anchor.version\`. When the person selected words, \`anchor.quote.exact\` holds them, with \`prefix\` and \`suffix\` from the text around them. Older comments only have \`x\` and \`y\`, fractions of the page's width and height.
+3. Publish the change with \`patch\` or a full \`update\`, with a \`note\` that says which comment it answers.
 4. \`reply_comment\` with \`resolve: true\`, saying what you changed and in which version. Leave \`resolve\` false only when you need the person to answer first.
 To look at one artifact only, \`list_comments\` with \`filter: "for_agent"\`.
 
@@ -119,7 +125,8 @@ Collection names and ids: letters, digits, \`-\`, \`_\`; at most 64 characters. 
 
 ### HTTP API
 - \`POST ${api}/artifacts\` \`{ title, slug?, visibility?, workspaceGrantRole?, publicLinkExpiresAt?, listed?, summary?, shareText?, note?, files: [{ path, content, encoding?: "utf8"|"base64", contentType? }] }\`
-- \`GET ${api}/artifacts\`, \`GET ${api}/artifacts/{id}\`
+- \`GET ${api}/artifacts?q=report&limit=20&offset=0\`, \`GET ${api}/artifacts/{id}/inspect\`, \`GET ${api}/artifacts/{id}\`. Inspect and read accept \`version\`. Read accepts repeated \`path\` (up to 20) and optionally \`startLine\` and \`endLine\` for a single path.
+- \`PATCH ${api}/artifacts/{id}/version\` \`{ baseVersion, note?, edits?, upsertFiles?, deletePaths? }\`. Unmentioned files carry over. Each new version still counts in full toward storage.
 - \`PUT ${api}/artifacts/{id}\` \`{ baseVersion, note, files, title?, slug?, summary?, shareText? }\`; \`PATCH ${api}/artifacts/{id}\` \`{ title?, slug?, summary?, shareText? }\` renames or re-summarizes without a new version. \`{id}\` is the \`artifactId\`; the address part of a link someone gave you (\`/a/{this-part}\`) works too
 - \`PUT ${api}/artifacts/{id}/sharing\` \`{ visibility?, workspaceGrantRole?, publicLinkExpiresAt?, publicLinkPassword?, anonymousWriteEnabled?, publicLinkShowsComments?, listed? }\` (full token); fields left out keep their value
 - \`DELETE ${api}/artifacts/{id}\` removes it; \`GET ${api}/artifacts?removed=true\` lists what you can restore; \`POST ${api}/artifacts/{id}/restore\` brings it back

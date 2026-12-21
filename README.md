@@ -50,6 +50,24 @@ Artifacts live in workspaces. A workspace can hold one person or many, and a per
 
 3. Ask the agent to publish something. Agents without MCP can use the HTTP API described at http://localhost:8787/llms.txt.
 
+## Local publishing and small edits
+
+Install `oa` from the repository root with Node.js 22+. Supply your personal API token through the `OA_TOKEN` environment variable and set `OA_ORIGIN` to the app origin.
+
+```sh
+npm install -g ./cli
+export OA_ORIGIN=http://localhost:8787
+oa publish ./report.html --title "Quarterly report" --slug quarterly-sales-report --json
+oa publish ./dist --title "Sales dashboard" --dry-run
+oa update ./dist --id "$ARTIFACT_ID" --base-version 3 --note "Refresh charts" --timing
+```
+
+A single HTML file becomes `index.html`. A directory must contain `index.html`. Choose a dedicated output directory. The CLI includes regular files recursively, skips hidden entries and `node_modules`, and rejects symlinks. Preview paths and request size with `--dry-run` without a token. Updates replace all files, so use the version you actually read. The default output is the URL. Use `--json` for the full result and `--timing` for timings on stderr.
+
+On remote MCP, search with `list({q, limit, offset})` (20 results per page by default). With a known link, use `inspect` for a manifest, `read` for selected paths or a range of lines in one text file, and `patch` for changes. Each successful patch stores a full version and counts toward quota. See your instance's `/llms.txt` for examples.
+
+Run `pnpm bench:publish` for request sizes and P50/P95 stage timings on a roughly 40 KB page using local Workers, D1 and R2. The benchmark excludes external network time, model generation and Viewer rendering.
+
 ## Checks
 
 ```sh

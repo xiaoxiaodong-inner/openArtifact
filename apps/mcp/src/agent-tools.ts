@@ -46,12 +46,14 @@ const SLUG = {
   type: 'string',
   description: '3–6 English words describing the page, e.g. quarterly-sales-review; shown in the link people share. Always pass one, above all when the title is not in English.',
 }
+const POSITIVE_INTEGER = { type: 'integer', minimum: 1 }
+const PATHS = { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'string', minLength: 1 } }
 const ARTIFACT_ID = { type: 'string', description: 'The artifactId returned by publish or list, or a link to the artifact that someone gave you.' }
 
 export const TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'publish',
-    description: 'Publish a new HTML artifact for the team and get its link. Before publishing, call list and update an existing artifact on the same subject instead of creating another.',
+    description: 'Publish a new HTML artifact for the team and get its link. Search list with q for the subject first. If it already exists, use patch or update.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -88,7 +90,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     name: 'update',
-    description: 'Publish a new version of an artifact. Pass baseVersion = the version you read. If someone published in between, the result is a conflict with the latest files: merge your change into them and update again with baseVersion = currentVersion. Use force only when the person explicitly asks to overwrite. Always pass a note saying what you changed; when the change answers a comment, say which. Pass title only to rename the artifact.',
+    description: 'Replace all files of an artifact. Prefer patch for partial changes. Pass baseVersion = the version you read. If someone published in between, the result is a conflict with the latest files: merge your change into them and update again with baseVersion = currentVersion. Use force only when the person explicitly asks to overwrite. Always pass a note saying what you changed; when the change answers a comment, say which. Pass title only to rename the artifact.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -106,23 +108,63 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     },
   },
   {
+    name: 'inspect',
+    description: 'Get metadata, version and file paths, content types and byte sizes without downloading contents. Start here for a small edit.',
+    inputSchema: { type: 'object', properties: { artifactId: ARTIFACT_ID, version: POSITIVE_INTEGER }, required: ['artifactId'] },
+  },
+  {
     name: 'read',
-    description: 'Read the files and current version of an artifact, or of an older version.',
-    inputSchema: { type: 'object', properties: { artifactId: ARTIFACT_ID, version: { type: 'integer', minimum: 1 } }, required: ['artifactId'] },
+    description: 'Read selected paths at a version. For one text path, optionally give 1-based inclusive startLine and endLine. Omitting paths reads ALL files including binary content.',
+    inputSchema: {
+      type: 'object',
+      properties: { artifactId: ARTIFACT_ID, version: POSITIVE_INTEGER, paths: { ...PATHS, maxItems: 20 }, startLine: POSITIVE_INTEGER, endLine: POSITIVE_INTEGER },
+      required: ['artifactId'],
+    },
+  },
+  {
+    name: 'patch',
+    description: 'Publish a new version changing only specified files. Pass baseVersion from read, a note and at least one operation. Edits run in order and each literal target must occur exactly once. Do not mix edits, upserts or deletes on the same path. On 409 read the affected paths again before retrying.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        artifactId: ARTIFACT_ID,
+        baseVersion: POSITIVE_INTEGER,
+        note: NOTE,
+        upsertFiles: { ...FILES_SCHEMA, maxItems: 500, description: 'Only the files to add or replace, with complete contents.' },
+        deletePaths: { ...PATHS, maxItems: 500, description: 'Existing files to remove. Keep index.html.' },
+        edits: {
+          type: 'array', minItems: 1, maxItems: 500,
+          items: {
+            type: 'object',
+            properties: { path: { type: 'string' }, target: { type: 'string', minLength: 1 }, replacement: { type: 'string' } },
+            required: ['path', 'target', 'replacement'],
+          },
+        },
+      },
+      required: ['artifactId', 'baseVersion'],
+      additionalProperties: false,
+    },
   },
   {
     name: 'list',
-    description: 'List the artifacts you can see in your workspace, most recently updated first.',
-    inputSchema: { type: 'object', properties: {} },
+    description: 'Search visible workspace artifacts, newest first. Use q to find the subject before publishing. If hasMore, continue with nextOffset as offset.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        q: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 200, default: 20 },
+        offset: { type: 'integer', minimum: 0, default: 0 },
+      },
+    },
   },
   {
     name: 'list_my_comments',
-    description: 'Find your work: the unresolved comments people addressed to an agent on every artifact you can edit, each with the artifact, its current version, the spot on the page and any replies. Then read the artifact, update it, and reply_comment with resolve.',
+    description: 'Find your work: the unresolved comments people addressed to an agent on every artifact you can edit, each with the artifact, its current version, the spot on the page and any replies. Then inspect, read relevant paths, patch, and reply_comment with resolve.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'list_comments',
-    description: 'List comments on an artifact. The default filter "for_agent" returns the unresolved comments people addressed to an agent: act on them, publish with update, then reply_comment with resolve.',
+    description: 'List comments on an artifact. The default filter "for_agent" returns the unresolved comments people addressed to an agent: act on them, publish with patch or update, then reply_comment with resolve.',
     inputSchema: {
       type: 'object',
       properties: { artifactId: ARTIFACT_ID, filter: { type: 'string', enum: ['for_agent', 'unresolved', 'all'], default: 'for_agent' } },
@@ -159,10 +201,13 @@ export class AgentTools {
         return this.#publish(toolArguments)
       case 'update':
         return this.#update(toolArguments)
+      case 'patch':
+        return this.#patch(toolArguments)
+      case 'inspect':
       case 'read':
-        return this.#read(toolArguments)
+        return this.#read(toolArguments, toolName === 'inspect')
       case 'list':
-        return AgentTools.#result(await this.#appClient.call('GET', '/api/artifacts'), 'Artifacts you can see:')
+        return this.#list(toolArguments)
       case 'list_my_comments':
         return AgentTools.#result(await this.#appClient.call('GET', '/api/comments?for=me&status=open'), 'Unresolved comments addressed to your agent, oldest first:')
       case 'list_comments':
@@ -189,9 +234,42 @@ export class AgentTools {
     return AgentTools.#result(updated, 'Published a new version:')
   }
 
-  async #read(toolArguments: Record<string, unknown>): Promise<ToolResult> {
-    const versionQuery = toolArguments.version === undefined ? '' : `?version=${encodeURIComponent(String(toolArguments.version))}`
-    return AgentTools.#result(await this.#appClient.call('GET', `/api/artifacts/${AgentTools.#segment(toolArguments.artifactId)}${versionQuery}`), 'Artifact:')
+  async #list({ q, limit = 20, offset = 0 }: Record<string, unknown>): Promise<ToolResult> {
+    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 200) return AgentTools.#error('limit must be 1 to 200')
+    if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) return AgentTools.#error('offset must be a non-negative integer')
+    if (q !== undefined && typeof q !== 'string') return AgentTools.#error('q must be a string')
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+    if (q) query.set('q', q)
+    const response = await this.#appClient.call('GET', `/api/artifacts?${query}`)
+    if (response.status !== 200) return AgentTools.#result(response, '')
+    const { artifacts, total, hasMore } = response.body as {
+      artifacts: { artifactId: string; title: string; version: number; url: string; permissions: { canEdit: boolean } }[]
+      total: number
+      hasMore: boolean
+    }
+    const items = artifacts.map(({ artifactId, title, version, url, permissions }) => ({ artifactId, title, version, url, canEdit: permissions.canEdit }))
+    return AgentTools.#text(JSON.stringify({ artifacts: items, total, hasMore, nextOffset: hasMore ? offset + limit : null }))
+  }
+
+  async #patch(args: Record<string, unknown>): Promise<ToolResult> {
+    const { artifactId, baseVersion, note, edits, upsertFiles, deletePaths } = args
+    if ('force' in args) return AgentTools.#error('patch does not support force')
+    const result = await this.#appClient.call('PATCH', `/api/artifacts/${AgentTools.#segment(artifactId)}/version`, { baseVersion, note, edits, upsertFiles, deletePaths })
+    return AgentTools.#result(result, 'Published a new version:')
+  }
+
+  async #read({ artifactId, version, paths, startLine, endLine }: Record<string, unknown>, inspect: boolean): Promise<ToolResult> {
+    const params = new URLSearchParams()
+    if (version !== undefined) params.set('version', String(version))
+    if (paths !== undefined) {
+      if (!Array.isArray(paths) || !paths.length || paths.length > 20 || paths.some(path => typeof path !== 'string' || !path)) return AgentTools.#error('provide 1 to 20 paths')
+      for (const path of paths) params.append('path', path)
+    }
+    if (startLine !== undefined) params.set('startLine', String(startLine))
+    if (endLine !== undefined) params.set('endLine', String(endLine))
+    const query = params.toString()
+    const path = `/api/artifacts/${AgentTools.#segment(artifactId)}${inspect ? '/inspect' : ''}${query ? '?' + query : ''}`
+    return AgentTools.#result(await this.#appClient.call('GET', path), 'Artifact:')
   }
 
   async #listComments(toolArguments: Record<string, unknown>): Promise<ToolResult> {
