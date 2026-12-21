@@ -33,7 +33,7 @@ export class ArtifactApi {
     this.#context = context
   }
 
-  async create(request: Request): Promise<Response> {
+  async create(request: Request, uploaded?: ArtifactFile[]): Promise<Response> {
     const timing = new PublishTiming()
     const identity = await this.#context.requireIdentity()
     const requestBody = await JsonBody.of(request)
@@ -43,7 +43,7 @@ export class ArtifactApi {
     const workspaceGrantRole = requestBody.oneOf('workspaceGrantRole', GRANT_ROLES, 'commenter')
     const listed = ArtifactApi.#listedOnCreate(requestBody, identity, visibility)
     const publicLinkExpiry = PublicLinkExpiry.of(requestBody, identity, { visibilityBefore: null, visibilityAfter: visibility, savedExpiresAt: null, listedAfter: listed }, Date.now())
-    const files = ArtifactFileJson.filesFrom(requestBody.raw('files'))
+    const files = uploaded ?? ArtifactFileJson.filesFrom(requestBody.raw('files'))
     const workspaceId = identity.membership.workspace.workspaceId
     const note = requestBody.optionalText('note', MAX_NOTE_LENGTH)
     const summary = requestBody.optionalText('summary', MAX_SUMMARY_LENGTH)
@@ -182,17 +182,17 @@ export class ArtifactApi {
     if (body.has('force')) throw HttpError.badRequest('patch does not support force')
     const note = body.optionalText('note', MAX_NOTE_LENGTH)
     timing.mark('input')
-    if (summary.version !== baseVersion) return ArtifactApi.#patchConflict(summary.version)
+    if (summary.version !== baseVersion) return ArtifactApi.versionConflict(summary.version)
     const base = await this.#context.repositories.artifacts.readVersion(artifactId, baseVersion)
     if (!base) throw HttpError.notFound(`version ${baseVersion} of artifact ${artifactId}`)
     const files = applyPatch(base.files, body)
     timing.mark('patch')
     const result = await this.#saveVersion(identity, summary, baseVersion, files, note, timing)
-    if (result.status === 'conflict') return ArtifactApi.#patchConflict(result.currentVersion)
+    if (result.status === 'conflict') return ArtifactApi.versionConflict(result.currentVersion)
     return timing.finish(await this.#publishResponse(request, identity, summary, result))
   }
 
-  static #patchConflict(currentVersion: number): Response {
+  static versionConflict(currentVersion: number): Response {
     return Response.json({
       code: 'version_conflict' satisfies ErrorCode,
       currentVersion,
@@ -200,19 +200,20 @@ export class ArtifactApi {
     }, { status: 409 })
   }
 
-  async update(request: Request, artifactId: string): Promise<Response> {
+  async update(request: Request, artifactId: string, uploaded?: { files: ArtifactFile[]; baseVersion: number }): Promise<Response> {
     const timing = new PublishTiming()
     const identity = await this.#context.requireIdentity()
     const openedArtifact = await this.#context.gate.require(artifactId, identity, request, 'canEdit', 'publish a new version of this artifact')
     const requestBody = await JsonBody.of(request)
-    const files = ArtifactFileJson.filesFrom(requestBody.raw('files'))
+    const files = uploaded?.files ?? ArtifactFileJson.filesFrom(requestBody.raw('files'))
     const newName = { title: requestBody.optionalText('title', MAX_TITLE_LENGTH), slug: requestBody.optionalText('slug', MAX_SLUG_INPUT_LENGTH) }
     const newSummary = requestBody.optionalText('summary', MAX_SUMMARY_LENGTH)
     const newShareText = requestBody.has('shareText') ? { shareText: ArtifactApi.#shareTextFrom(requestBody) } : null
-    const baseVersion = requestBody.boolean('force', false) ? openedArtifact.summary.version : requestBody.positiveInteger('baseVersion', BASE_VERSION_HINT)
+    const baseVersion = uploaded?.baseVersion ?? (requestBody.boolean('force', false) ? openedArtifact.summary.version : requestBody.positiveInteger('baseVersion', BASE_VERSION_HINT))
     const note = requestBody.optionalText('note', MAX_NOTE_LENGTH)
     timing.mark('input')
     const publishResult = await this.#saveVersion(identity, openedArtifact.summary, baseVersion, files, note, timing)
+    if (uploaded && publishResult.status === 'conflict') return ArtifactApi.versionConflict(publishResult.currentVersion)
     if (publishResult.status !== 'published') return this.#publishResponse(request, identity, openedArtifact.summary, publishResult)
     const renamedSummary = await this.#rename(identity, openedArtifact.summary, newName)
     if (newSummary !== null) await this.#context.repositories.artifacts.setSummary(artifactId, newSummary)

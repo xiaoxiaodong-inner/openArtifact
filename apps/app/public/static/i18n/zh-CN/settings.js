@@ -31,7 +31,7 @@ export default {
       tokenOf: name => ['「', name, '」的 token'],
       copyToken: '复制 token',
       tokenCopied: '已复制 token',
-      pickClient: '选你用的 agent，复制下面的配置，token 已经填好了。改完配置后重启 agent。',
+      pickClient: '选你用的 agent，复制下面的配置，token 已经填好了。配置后重新连接 MCP。能使用终端的 agent 可以直接上传本地 HTML，无需安装 CLI。',
       /** @template T @param {T} header @returns {(string | T)[]} */
       httpNote: header => ['不支持 MCP 的 agent 直接调 HTTP API：先让它读 llms.txt，里面写了全部接口；', header, ' 填 agent 的名字，大家会看到是谁发布的。'],
       copyLlmsTxt: '复制 llms.txt 地址',
@@ -44,7 +44,7 @@ export default {
         codex: '加到 ~/.codex/config.toml：',
         cursor: '加到项目里的 .cursor/mcp.json，或者全局的 ~/.cursor/mcp.json：',
         'gemini-cli': '加到 ~/.gemini/settings.json：',
-        cli: '使用 Node 22 或以上版本，在 Open Artifact 仓库运行 npm install -g ./cli。将上方的 token 设为环境变量 OA_TOKEN。发布前可用 --dry-run 检查文件清单。',
+        cli: '可选，用于独立脚本。使用 Node 22 或以上版本，在 Open Artifact 仓库运行 npm install -g ./cli。将上方的 token 设为环境变量 OA_TOKEN。发布前可用 --dry-run 检查文件清单。',
         http: '发布一个页面试试：',
       },
       sampleClient: '我的脚本',

@@ -5,6 +5,7 @@ import { CloudflareArtifactAccessRepository } from './cloudflare-artifact-access
 import { CloudflareArtifactRepository } from './cloudflare-artifact-repository.ts'
 import { CloudflareAuditLog } from './cloudflare-audit-log.ts'
 import { CloudflareCommentRepository } from './cloudflare-comment-repository.ts'
+import { CloudflareDirectUploads } from './cloudflare-direct-uploads.ts'
 import { CloudflareDeploymentSettings } from './cloudflare-deployment-settings.ts'
 import { CloudflareNotificationRepository } from './cloudflare-notification-repository.ts'
 import { CloudflareInviteRepository } from './cloudflare-invite-repository.ts'
@@ -19,6 +20,7 @@ import { CloudflareUserDirectory, CloudflareWorkspaceRepository } from './cloudf
 export function cloudflareRepositories(db: D1Database, files: R2Bucket): Repositories {
   return {
     artifacts: new CloudflareArtifactRepository(db, files),
+    directUploads: new CloudflareDirectUploads(db, files),
     artifactAccess: new CloudflareArtifactAccessRepository(db),
     comments: new CloudflareCommentRepository(db),
     notifications: new CloudflareNotificationRepository(db),

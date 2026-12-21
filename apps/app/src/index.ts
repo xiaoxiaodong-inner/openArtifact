@@ -47,7 +47,12 @@ export default {
   async scheduled(_controller: ScheduledController, env: AppEnv): Promise<void> {
     const repositories = cloudflareRepositories(env.DB, env.FILES)
     const now = Date.now()
-    const jobs = await Promise.allSettled([purgePastRestoring(repositories, now), mailUnmailedReportDigest(repositories, env, now), warnWhenSharedDataNearlyFull(repositories, env)])
+    const jobs = await Promise.allSettled([
+      purgePastRestoring(repositories, now),
+      repositories.directUploads.purgeExpired(now),
+      mailUnmailedReportDigest(repositories, env, now),
+      warnWhenSharedDataNearlyFull(repositories, env),
+    ])
     const failed = jobs.find(job => job.status === 'rejected')
     if (failed) throw failed.reason
   },

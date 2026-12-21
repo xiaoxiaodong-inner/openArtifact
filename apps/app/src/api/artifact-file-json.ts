@@ -10,7 +10,7 @@ export interface ArtifactFileJson {
 
 const MAX_PATH_LENGTH = 512
 export const MAX_FILES_PER_VERSION = 500
-const MAX_FILE_BYTES = 10 * 1024 * 1024
+export const MAX_FILE_BYTES = 10 * 1024 * 1024
 const ENTRY_PAGE_PATH = 'index.html'
 const CONTENT_TYPE_BY_EXTENSION: Record<string, string> = {
   html: 'text/html; charset=utf-8',
@@ -74,6 +74,14 @@ export class ArtifactFileJson {
     const validPath = ArtifactFileJson.validPath(path)
     if (typeof content !== 'string') throw HttpError.badRequest(`${validPath}: content must be a string`)
     const body = ArtifactFileJson.#bodyOf(validPath, content, encoding)
+    return ArtifactFileJson.#checkedFile(validPath, body, contentType)
+  }
+
+  static fromBytes(path: string, body: Uint8Array, contentType?: unknown): ArtifactFile {
+    return ArtifactFileJson.#checkedFile(ArtifactFileJson.validPath(path), body, contentType)
+  }
+
+  static #checkedFile(validPath: string, body: Uint8Array, contentType: unknown): ArtifactFile {
     if (body.byteLength > MAX_FILE_BYTES) throw HttpError.tooLarge(`${validPath}: a file may be at most ${MAX_FILE_BYTES / 1024 / 1024} MB`)
     return { path: validPath, contentType: ArtifactFileJson.#contentTypeOf(validPath, contentType), body }
   }

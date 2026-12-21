@@ -60,10 +60,15 @@ export class AgentGuide {
 - Share the \`url\` the response returns. It stays valid when the title or slug changes later.
 
 ### How to connect
-- MCP (preferred): ${this.#mcpUrl}, header \`Authorization: Bearer <personal API token>\`. Tools: publish, update, inspect, read, patch, list, list_my_comments, list_comments, reply_comment, get_guide.
-- Local output: with Node 22+ install \`npm install -g ./cli\` from the Open Artifact checkout. With OA_ORIGIN set to ${this.#appOrigin} and OA_TOKEN configured, run \`oa publish report.html --title "Sales report" --slug quarterly-sales-report\` or \`oa update ./dist --id ID --base-version 3 --note "Refresh charts"\`. Update replaces every file. Check directories with \`--dry-run\` first. Never send a token in chat.
+- MCP (preferred): ${this.#mcpUrl}, header \`Authorization: Bearer <personal API token>\`. Tools: prepare_upload, finish_upload, publish, update, inspect, read, patch, list, list_my_comments, list_comments, reply_comment, get_guide.
 - HTTP: ${api}, same header. Also send \`X-Open-Artifact-Client: <your client name>\` so people see which agent published.
 - A token has a scope, chosen when your person creates it. \`publish\` (the default) publishes, updates, reads, lists, comments, uses shared data and renames. \`full\` can also change sharing and remove or restore artifacts. With a \`publish\` token those calls answer 403 "this token may only publish"; tell your person instead of retrying.
+
+### Local files through MCP
+1. Prefer \`prepare_upload\` when a local file or complete build already exists and you can run curl. Use \`format: "html"\` for one HTML file or \`format: "directory"\` for a dedicated build directory containing \`index.html\`. To replace every file on an existing page, include \`artifactId\` and the \`baseVersion\` you read. For small changes use patch.
+2. Run the returned command privately with the intended quoted path. Check the files first. Never upload a project root or secrets. A directory needs a POSIX shell and tar with ustar support. Maximum 500 files, 10 MiB per file and 25 MiB per uncompressed archive. No links. The ticket is single-use. Keep it out of chat and shared files.
+3. When curl returns \`ready: true\`, call \`finish_upload\` with its \`uploadId\` on the same MCP connection within ten minutes of preparation. Include \`title\` and \`slug\` for new pages, \`note\` for updates. Share the final page URL. After a conflict reconcile before preparing again.
+4. If you cannot run the command, use inline \`publish\` or \`update\`. No local CLI installation or additional token is required.
 
 ### Page rules
 - Every version is the complete set of files and must include \`index.html\`. Link other files with relative paths (\`style.css\`, \`assets/chart.js\`).

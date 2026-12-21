@@ -52,7 +52,15 @@ Artifacts live in workspaces. A workspace can hold one person or many, and a per
 
 ## Local publishing and small edits
 
-Install `oa` from the repository root with Node.js 22+. Supply your personal API token through the `OA_TOKEN` environment variable and set `OA_ORIGIN` to the app origin.
+**Connect MCP once.** Ask your agent to publish a local HTML file or replace a page with a build directory. With local terminal access, it can use `prepare_upload`, run the returned `curl` command and call `finish_upload` on the same MCP connection. No extra CLI or token setup is required. Reconnect if your client cached the previous tool list.
+
+A single HTML file becomes `index.html` (10 MiB maximum). For directories use a POSIX shell and a tar implementation supporting ustar. Choose only a dedicated build directory containing `index.html`. The command excludes hidden entries and `node_modules`. Links are unsupported. Limits are 500 files, 10 MiB per file and 25 MiB per uncompressed archive. The one-use upload and publication must finish within ten minutes. Updates replace all files. Use `patch` for small changes or inline `publish` and `update` without terminal access.
+
+Self-hosted deployments should apply D1 migration `0027_direct_uploads.sql` before deploying the app and then MCP. The daily job purges expired staging objects.
+
+### Optional standalone CLI
+
+For scripts and CI, install `oa` from the repository root with Node.js 22+. Supply your personal API token through the `OA_TOKEN` environment variable and set `OA_ORIGIN` to the app origin.
 
 ```sh
 npm install -g ./cli

@@ -50,47 +50,52 @@ const POSITIVE_INTEGER = { type: 'integer', minimum: 1 }
 const PATHS = { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'string', minLength: 1 } }
 const ARTIFACT_ID = { type: 'string', description: 'The artifactId returned by publish or list, or a link to the artifact that someone gave you.' }
 
+const UPLOAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const PUBLISH_FIELDS = {
+  title: { type: 'string', description: 'Short name people will recognize, at most 200 characters.' },
+  visibility: {
+    type: 'string',
+    enum: ['private', 'specified', 'workspace', 'public_link'],
+    default: 'workspace',
+    description: 'public_link lets anyone with the link open the page without signing in. It expires in 7 days unless you pass publicLinkExpiresAt.',
+  },
+  workspaceGrantRole: {
+    type: 'string',
+    enum: ['viewer', 'commenter', 'editor'],
+    default: 'commenter',
+    description: 'Role for all workspace members when visibility is workspace or public_link; pass "editor" so any teammate in the workspace can publish updates.',
+  },
+  publicLinkExpiresAt: {
+    type: ['integer', 'null'],
+    description: 'Only when the person said how long the public link should stay open: a time in milliseconds, or null for never.',
+  },
+  listed: {
+    type: 'boolean',
+    default: false,
+    description: 'Only when the person asks to put it on their personal page (/@name), where strangers and search engines find it. Needs visibility public_link and a full-access token; the link then does not expire.',
+  },
+  slug: SLUG,
+  summary: SUMMARY,
+  shareText: SHARE_TEXT,
+  note: NOTE,
+}
+
 export const TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'publish',
-    description: 'Publish a new HTML artifact for the team and get its link. Search list with q for the subject first. If it already exists, use patch or update.',
+    description: 'Publish inline HTML and get its link. Prefer prepare_upload for existing local files. Search list with q for the subject first. If it already exists, use patch or update.',
     inputSchema: {
       type: 'object',
       properties: {
-        title: { type: 'string', description: 'Short name people will recognize, at most 200 characters.' },
+        ...PUBLISH_FIELDS,
         files: FILES_SCHEMA,
-        visibility: {
-          type: 'string',
-          enum: ['private', 'specified', 'workspace', 'public_link'],
-          default: 'workspace',
-          description: 'public_link lets anyone with the link open the page without signing in. It expires in 7 days unless you pass publicLinkExpiresAt.',
-        },
-        workspaceGrantRole: {
-          type: 'string',
-          enum: ['viewer', 'commenter', 'editor'],
-          default: 'commenter',
-          description: 'Role for all workspace members when visibility is workspace or public_link; pass "editor" so any teammate in the workspace can publish updates.',
-        },
-        publicLinkExpiresAt: {
-          type: ['integer', 'null'],
-          description: 'Only when the person said how long the public link should stay open: a time in milliseconds, or null for never.',
-        },
-        listed: {
-          type: 'boolean',
-          default: false,
-          description: 'Only when the person asks to put it on their personal page (/@name), where strangers and search engines find it. Needs visibility public_link and a full-access token; the link then does not expire.',
-        },
-        slug: SLUG,
-        summary: SUMMARY,
-        shareText: SHARE_TEXT,
-        note: NOTE,
       },
       required: ['title', 'files'],
     },
   },
   {
     name: 'update',
-    description: 'Replace all files of an artifact. Prefer patch for partial changes. Pass baseVersion = the version you read. If someone published in between, the result is a conflict with the latest files: merge your change into them and update again with baseVersion = currentVersion. Use force only when the person explicitly asks to overwrite. Always pass a note saying what you changed; when the change answers a comment, say which. Pass title only to rename the artifact.',
+    description: 'Replace all files of an artifact. Prefer prepare_upload for complete local files and patch for partial changes. Pass baseVersion = the version you read. If someone published in between, the result is a conflict with the latest files: merge your change into them and update again with baseVersion = currentVersion. Use force only when the person explicitly asks to overwrite. Always pass a note saying what you changed; when the change answers a comment, say which. Pass title only to rename the artifact.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -105,6 +110,29 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
         force: { type: 'boolean', default: false },
       },
       required: ['artifactId', 'files'],
+    },
+  },
+  {
+    name: 'prepare_upload',
+    description: 'Prefer this for local HTML or a dedicated build directory when you can run curl. Search list before creating. To replace ALL files of an existing artifact, pass its artifactId and baseVersion. Run the returned one-use command privately with your local path, then call finish_upload. No CLI installation or extra token needed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        format: { type: 'string', enum: ['html', 'directory'], default: 'html', description: 'A single HTML file or a directory containing index.html. Directory uploads use tar.' },
+        artifactId: ARTIFACT_ID,
+        baseVersion: POSITIVE_INTEGER,
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'finish_upload',
+    description: 'After curl returns ready:true, publish the uploaded files once with the original MCP connection. Supply title for a new page. On update, pass note and omit title unless renaming. Visibility and sharing options apply on creation only. Check the current version if the response is lost. A consumed upload cannot be reused.',
+    inputSchema: {
+      type: 'object',
+      properties: { uploadId: { type: 'string' }, ...PUBLISH_FIELDS },
+      required: ['uploadId'],
+      additionalProperties: false,
     },
   },
   {
@@ -197,6 +225,10 @@ export class AgentTools {
 
   async call(toolName: string, toolArguments: Record<string, unknown>): Promise<ToolResult> {
     switch (toolName) {
+      case 'prepare_upload':
+        return this.#prepareUpload(toolArguments)
+      case 'finish_upload':
+        return this.#finishUpload(toolArguments)
       case 'publish':
         return this.#publish(toolArguments)
       case 'update':
@@ -219,6 +251,42 @@ export class AgentTools {
       default:
         return AgentTools.#error(`Unknown tool ${toolName}. Available: ${TOOL_DEFINITIONS.map(tool => tool.name).join(', ')}`)
     }
+  }
+
+  async #prepareUpload({ artifactId, baseVersion, format }: Record<string, unknown>): Promise<ToolResult> {
+    if (artifactId !== undefined && (typeof artifactId !== 'string' || !artifactId.trim() || !Number.isSafeInteger(baseVersion))) {
+      return AgentTools.#error('Replacing a page requires its artifactId and the baseVersion you read.')
+    }
+    const path = artifactId === undefined ? '/api/uploads' : `/api/artifacts/${AgentTools.#segment(artifactId)}/uploads`
+    const response = await this.#appClient.call('POST', path, { format, baseVersion })
+    if (response.status !== 201) return AgentTools.#result(response, '')
+    const { uploadId, uploadUrl, expiresAt, maxBytes, headers, format: kind } = response.body as {
+      uploadId: string; uploadUrl: string; expiresAt: number; maxBytes: number; format: string
+      headers: { Origin: string; 'X-Open-Artifact-Upload': string }
+    }
+    const ticket = headers?.['X-Open-Artifact-Upload']
+    // Only the configured app origin and generated UUIDs may appear in the shell template.
+    if (
+      !UPLOAD_ID.test(uploadId) || !UPLOAD_ID.test(ticket) ||
+      headers.Origin !== this.#appClient.origin || headers.Origin.includes("'") ||
+      uploadUrl !== `${headers.Origin}/api/uploads/${uploadId}`
+    ) {
+      return AgentTools.#error('Unexpected upload address')
+    }
+    const curl = `curl -q -fsS -H 'Origin: ${headers.Origin}' -H 'X-Open-Artifact-Upload: ${ticket}' '${uploadUrl}' -T`
+    const command = kind === 'directory'
+      ? `(archive=$(mktemp) || exit 1; trap 'rm -f "$archive"' EXIT; COPYFILE_DISABLE=1 tar --format=ustar --exclude='.?*' --exclude=node_modules -C './dist' -cf "$archive" . && ${curl} "$archive")`
+      : `${curl} './report.html'`
+    return AgentTools.#text(
+      `Keep this one-use command private. Replace the quoted local path with the intended ${kind === 'directory' ? 'build output directory only' : 'HTML file'}. Run before ${new Date(expiresAt).toISOString()} (max ${maxBytes} bytes). After ready:true call finish_upload with uploadId ${uploadId}.\n\n${command}`,
+    )
+  }
+
+  async #finishUpload(args: Record<string, unknown>): Promise<ToolResult> {
+    const { uploadId, title, slug, visibility, workspaceGrantRole, note, publicLinkExpiresAt, listed, summary, shareText } = args
+    if (typeof uploadId !== 'string' || !UPLOAD_ID.test(uploadId)) return AgentTools.#error('Use the uploadId from prepare_upload')
+    const result = await this.#appClient.call('POST', `/api/uploads/${uploadId}/finish`, { title, slug, visibility, workspaceGrantRole, note, publicLinkExpiresAt, listed, summary, shareText })
+    return AgentTools.#result(result, 'Published. Share the url with the person:')
   }
 
   async #publish(toolArguments: Record<string, unknown>): Promise<ToolResult> {

@@ -80,7 +80,7 @@ describe('McpEndpoint', () => {
     const response = await rpc(mcpEndpoint(new FakeApp()), { jsonrpc: '2.0', id: 2, method: 'tools/list' })
     const { result } = (await response.json()) as { result: { tools: { name: string; inputSchema: { type: string } }[] } }
 
-    expect(result.tools.map(tool => tool.name)).toEqual(['publish', 'update', 'inspect', 'read', 'patch', 'list', 'list_my_comments', 'list_comments', 'reply_comment', 'get_guide'])
+    expect(result.tools.map(tool => tool.name)).toEqual(['publish', 'update', 'prepare_upload', 'finish_upload', 'inspect', 'read', 'patch', 'list', 'list_my_comments', 'list_comments', 'reply_comment', 'get_guide'])
     expect(result.tools.every(tool => tool.inputSchema.type === 'object')).toBe(true)
   })
 
@@ -118,6 +118,30 @@ describe('McpEndpoint', () => {
     expect(fakeApp.calls).toHaveLength(3)
   })
 
+  it('issues a one-use upload command without revealing the personal token and finishes with metadata only', async () => {
+    const uploadId = crypto.randomUUID()
+    const ticket = crypto.randomUUID()
+    const answer = (format: string) => Response.json({
+      uploadId, format, expiresAt: Date.now() + 600000, maxBytes: 10485760,
+      uploadUrl: `http://app.test/api/uploads/${uploadId}`, headers: { Origin: 'http://app.test', 'X-Open-Artifact-Upload': ticket },
+    }, { status: 201 })
+    const fakeApp = new FakeApp(answer('html'), answer('directory'), Response.json({ version: 2, url: 'http://app.test/a/example' }))
+    const endpoint = mcpEndpoint(fakeApp)
+    const page = await callTool(endpoint, 'prepare_upload', {})
+    const bundle = await callTool(endpoint, 'prepare_upload', { artifactId: 'https://app.test/a/example', baseVersion: 1, format: 'directory' })
+    expect(page.content[0]?.text).toContain('curl -q')
+    expect(page.content[0]?.text).toContain(ticket)
+    expect(page.content[0]?.text).not.toContain('oa_pat_')
+    expect(bundle.content[0]?.text).toContain('tar --format=ustar')
+    const result = await callTool(endpoint, 'finish_upload', { uploadId, note: 'Refresh' })
+    expect(result.content[0]?.text).toContain('http://app.test/a/example')
+    expect(fakeApp.calls[0]?.url).toBe('http://app.test/api/uploads')
+    expect(fakeApp.calls[1]).toMatchObject({ url: 'http://app.test/api/artifacts/example/uploads', body: { baseVersion: 1, format: 'directory' } })
+    expect(fakeApp.calls[2]).toMatchObject({ method: 'POST', url: `http://app.test/api/uploads/${uploadId}/finish`, authorization: TOKEN, body: { note: 'Refresh' } })
+    expect((await callTool(endpoint, 'finish_upload', { uploadId: 'invalid' })).isError).toBe(true)
+    expect(fakeApp.calls).toHaveLength(3)
+  })
+
   it('publishes through the app and hands back the link', async () => {
     const fakeApp = new FakeApp(Response.json({ artifactId: 'a1', version: 1, url: 'http://app.test/a/plan-k7f3q9x2m4ab' }, { status: 201 }))
 
@@ -139,7 +163,7 @@ describe('McpEndpoint', () => {
     const { result } = (await toolList.json()) as { result: { tools: { name: string; inputSchema: { properties: Record<string, unknown> } }[] } }
 
     expect(fakeApp.calls.map(call => (call.body as { note?: string }).note)).toEqual(['按评论补上第 3 节的连线', '第一版'])
-    expect(result.tools.filter(tool => 'note' in tool.inputSchema.properties).map(tool => tool.name)).toEqual(['publish', 'update', 'patch'])
+    expect(result.tools.filter(tool => 'note' in tool.inputSchema.properties).map(tool => tool.name)).toEqual(['publish', 'update', 'finish_upload', 'patch'])
   })
 
   it('offers a slug for the link on publish and update, and passes it to the app', async () => {
@@ -157,7 +181,7 @@ describe('McpEndpoint', () => {
 
     expect(fakeApp.calls.map(call => (call.body as { slug?: string }).slug)).toEqual(['quarterly-sales-review', 'q3-sales-review'])
     expect(published.content[0]?.text).toContain('http://app.test/a/quarterly-sales-review-k7f3q9x2m4ab')
-    expect(result.tools.filter(tool => tool.inputSchema.properties.slug?.type === 'string').map(tool => tool.name)).toEqual(['publish', 'update'])
+    expect(result.tools.filter(tool => tool.inputSchema.properties.slug?.type === 'string').map(tool => tool.name)).toEqual(['publish', 'update', 'finish_upload'])
   })
 
   it('passes the words for X on publish and update, and hands back the ready X post', async () => {

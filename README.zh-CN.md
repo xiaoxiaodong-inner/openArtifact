@@ -52,7 +52,15 @@ artifact 都放在工作区里。一个工作区可以只有一个人，也可�
 
 ## 本地发布与增量编辑
 
-已有 HTML 或构建好的目录时，在仓库根目录用 Node.js 22+ 安装 `oa`。将个人 API token 通过环境变量 `OA_TOKEN` 提供给 CLI，`OA_ORIGIN` 指向 app。
+**接入 MCP 一次即可。** 告诉 agent “发布本地 report.html” 或 “用 dist 目录更新这个页面”。能访问本地文件和终端的 agent 会调用 `prepare_upload`，使用 `curl` 上传，再通过同一个 MCP 连接调用 `finish_upload`。不需要额外安装 CLI 或配置 token。已接入的客户端如果没有显示新工具，请重新连接 MCP。
+
+单文件按 `index.html` 发布，最大 10 MiB。目录上传需要 POSIX shell 和支持 ustar 的 `tar`，只选择包含 `index.html` 的构建输出目录。最多 500 个文件，单文件最大 10 MiB，未压缩的归档最大 25 MiB。命令排除隐藏项和 `node_modules`，不支持符号链接。上传凭证只能用一次，10 分钟内完成上传和发布。更新会替换全部文件。仅修改局部内容时使用 `patch`，无法运行终端命令时仍可使用 `publish` 或 `update`。
+
+自部署升级时先应用 D1 migration `0027_direct_uploads.sql`，再依次部署 app 和 MCP。日常清理任务会清除过期的临时文件。
+
+### 可选的独立 CLI
+
+如果要在脚本或 CI 中独立发布，可在仓库根目录用 Node.js 22+ 安装 `oa`。将个人 API token 通过环境变量 `OA_TOKEN` 提供给 CLI，`OA_ORIGIN` 指向 app。
 
 ```sh
 npm install -g ./cli

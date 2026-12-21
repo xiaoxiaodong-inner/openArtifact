@@ -17,6 +17,10 @@ export class AppClient {
     this.#agentClient = agentClient
   }
 
+  get origin(): string {
+    return new URL(this.#appOrigin).origin
+  }
+
   async call(method: string, path: string, body?: unknown): Promise<AppResponse> {
     const headers = new Headers({ Authorization: this.#authorization, 'X-Open-Artifact-Client': this.#agentClient })
     if (body !== undefined) headers.set('Content-Type', 'application/json')

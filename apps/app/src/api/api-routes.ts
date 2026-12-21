@@ -4,6 +4,7 @@ import { AbuseReportApi } from './abuse-report-api.ts'
 import type { ApiContext } from './api-context.ts'
 import { ArtifactApi } from './artifact-api.ts'
 import { CommentApi } from './comment-api.ts'
+import { DirectUploadApi } from './direct-upload-api.ts'
 import { DeploymentApi } from './deployment-api.ts'
 import { ProfileApi } from './profile-api.ts'
 import { NotificationApi } from './notification-api.ts'
@@ -25,6 +26,7 @@ interface ApiRoute {
 
 class Apis {
   readonly artifacts: ArtifactApi
+  readonly uploads: DirectUploadApi
   readonly comments: CommentApi
   readonly notifications: NotificationApi
   readonly invites: InviteApi
@@ -38,6 +40,7 @@ class Apis {
 
   constructor(context: ApiContext) {
     this.artifacts = new ArtifactApi(context)
+    this.uploads = new DirectUploadApi(context)
     this.comments = new CommentApi(context)
     this.notifications = new NotificationApi(context)
     this.invites = new InviteApi(context)
@@ -92,6 +95,10 @@ const API_ROUTES: ApiRoute[] = [
   workspaceWrite('DELETE', '/api/tokens/:tokenId', (apis, _request, params) => apis.tokens.revoke(param(params, 'tokenId'))),
   route('GET', '/api/workspace/artifacts', apis => apis.artifacts.listWorkspace()),
   route('GET', '/api/workspace/audit', apis => apis.workspace.audit()),
+  route('POST', '/api/uploads', (apis, request) => apis.uploads.prepareUpload(request, null)),
+  route('POST', '/api/artifacts/:artifactId/uploads', (apis, request, params) => apis.uploads.prepareUpload(request, param(params, 'artifactId'))),
+  route('PUT', '/api/uploads/:uploadId', (apis, request, params) => apis.uploads.put(request, param(params, 'uploadId'))),
+  route('POST', '/api/uploads/:uploadId/finish', (apis, request, params) => apis.uploads.finish(request, param(params, 'uploadId'), apis.artifacts)),
   route('GET', '/api/artifacts', (apis, request) => apis.artifacts.list(request)),
   workspaceWrite('POST', '/api/artifacts', (apis, request) => apis.artifacts.create(request)),
   route('GET', '/api/artifacts/:artifactId', (apis, request, params) => apis.artifacts.read(request, param(params, 'artifactId'))),
