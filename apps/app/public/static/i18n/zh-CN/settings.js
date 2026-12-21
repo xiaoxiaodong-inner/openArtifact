@@ -1,6 +1,6 @@
 // @ts-check
 export default {
-  sections: { profile: '个人资料', agents: 'Agent 接入', members: '成员', workspace: '工作区设置', deployment: '部署设置' },
+  sections: { profile: '个人资料', agents: 'Agent 接入', members: '成员', workspace: '工作区设置', content: '内容管理', audit: '管理记录', deployment: '部署设置' },
   topBarContext: '/ 设置',
   sidebar: { label: '设置分类', personal: '个人', instance: '实例', back: '返回工作区' },
   save: '保存',
@@ -141,6 +141,25 @@ export default {
       title: '内容管理',
       description: '工作区里的全部页面。下架后所有人都看不到，作者也不能自己恢复；30 天内管理员可以恢复。私有页面只显示标题，管理员也不能打开。',
       columns: { title: '标题', author: '作者', state: '状态', updated: '更新' },
+      tabs: { all: '全部', active: '活跃', public_link: '公开链接', removed: '已删除 / 已下架' },
+      searchPlaceholder: '搜索标题、作者或链接…',
+      allAuthors: '全部作者',
+      sorts: { updated: '最近更新', title: '按标题' },
+      selectAll: '全选本页',
+      /** @param {string} title */
+      selectRow: title => `选择「${title}」`,
+      /** @param {number} count */
+      selectedCount: count => `已选 ${count} 项`,
+      batchRemove: '批量下架',
+      batchRestore: '批量恢复',
+      clearSelection: '取消选择',
+      empty: '没有符合条件的页面。',
+      clearFilters: '清除筛选',
+      /** @param {{ page: number, totalPages: number, total: number }} p */
+      pagination: ({ page, totalPages, total }) => `第 ${page} / ${totalPages} 页 · 共 ${total.toLocaleString('zh-CN')} 个页面`,
+      prevPage: '上一页',
+      nextPage: '下一页',
+      manageLink: '前往「内容管理」查看和治理工作区页面',
       /** @param {boolean} takenDown */
       removedBadge: takenDown => `已${takenDown ? '下架' : '删除'}`,
       /** @param {{ name: string, takenDown: boolean, purge: string }} p */
@@ -151,7 +170,12 @@ export default {
       title: '管理记录',
       /** @param {number} count */
       description: count => `${count > 0 ? `最近 ${count} 条` : '这里会记下'}删除、下架、恢复、重命名、邀请和成员变动。`,
+      tabs: { all: '全部', artifact: '页面变动', member: '成员与邀请', workspace: '工作区' },
+      searchPlaceholder: '搜索操作人或事件内容…',
+      /** @param {{ page: number, totalPages: number, total: number }} p */
+      pagination: ({ page, totalPages, total }) => `第 ${page} / ${totalPages} 页 · 共 ${total.toLocaleString('zh-CN')} 条记录`,
       empty: '还没有管理记录。',
+      emptyFiltered: '没有符合条件的管理记录。',
       events: {
         /** @param {{ actor: string, takenDown: boolean, title: string }} p */
         'artifact.removed': ({ actor, takenDown, title }) => `${actor} ${takenDown ? '下架' : '删除'}了「${title}」`,

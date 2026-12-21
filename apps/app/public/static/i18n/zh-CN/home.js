@@ -40,22 +40,38 @@ export default {
   },
   toolbar: {
     label: '筛选和排序',
+    searchPlaceholder: '在当前列表筛选…',
+    clearSearch: '清除筛选词',
+    author: '作者',
+    allAuthors: '全部作者',
     source: '来源',
-    allSources: '来源',
+    allSources: '全部来源',
     visibility: '可见范围',
-    allVisibilities: '可见范围',
+    allVisibilities: '全部可见范围',
+    /** @param {{ label: string, value: string }} p */
+    selected: ({ label, value }) => `${label}: ${value}`,
+    resetAll: '清除筛选',
     sort: '排序',
     sorts: { updated: '最近更新', title: '按标题', comments: '待处理评论最多' },
     /** @param {{ label: string, count: number }} p */
     withCount: ({ label, count }) => `${label}（${count}）`,
     /** @param {string} label */
     clear: label => `清除筛选：${label}`,
+    viewLabel: '视图模式',
+    views: { grid: '网格', list: '列表' },
+  },
+  listTable: {
+    title: '页面',
+    author: '作者 / 来源',
+    visibility: '可见范围',
+    comments: '评论',
+    updated: '更新',
   },
   /** @param {number} count */
   loadMore: count => `加载更多（还有 ${count} 个）`,
   backToFirst: '回到开头',
   sidebar: {
-    filter: '筛选',
+    filter: '视图',
     waiting: '待处理',
     /** @param {number} count */
     countTitle: count => `${count} 个页面`,

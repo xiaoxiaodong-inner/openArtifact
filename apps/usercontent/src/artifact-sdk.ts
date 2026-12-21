@@ -119,7 +119,15 @@ export class ArtifactSdk {
   })
 
   // A thumbnail, or the page opened in a tab of its own, has no viewer around it to comment with.
-  if (IS_PREVIEW || window.parent === window) return
+  // In preview thumbnails, freeze scrollbars and infinite CSS animations to save GPU/CPU across card grids.
+  if (IS_PREVIEW) {
+    const previewStyle = document.createElement('style')
+    previewStyle.setAttribute('data-open-artifact-preview', '')
+    previewStyle.textContent = 'html,body{overflow:hidden!important}*,*::before,*::after{animation-play-state:paused!important;transition-duration:0s!important}'
+    ;(document.head || document.documentElement).append(previewStyle)
+    return
+  }
+  if (window.parent === window) return
 
   const SEMANTIC_TARGETS = 'table, figure, pre, blockquote, img, svg, canvas, video, li, h1, h2, h3, h4, h5, h6, p, dt, dd'
   const OBSTACLES = 'img, svg, canvas, video, iframe, button, input, select, textarea'

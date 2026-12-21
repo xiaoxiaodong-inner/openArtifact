@@ -309,19 +309,24 @@ function wireWorkspaceNameForm() {
   const workspaceNameForm = document.getElementById('workspace-name-form')
   if (!workspaceNameForm) return
   const nameInput = document.getElementById('workspace-name')
-  const savedName = nameInput.value.trim()
-  nameInput.addEventListener('input', () => { workspaceNameForm.querySelector('[type="submit"]').disabled = nameInput.value.trim() === savedName })
+  const saveButton = workspaceNameForm.querySelector('[type="submit"]')
+  let savedName = nameInput.value.trim()
+  nameInput.addEventListener('input', () => { saveButton.disabled = nameInput.value.trim() === savedName })
   workspaceNameForm.addEventListener('submit', async event => {
     event.preventDefault()
-    const saveButton = event.submitter
+    const name = nameInput.value.trim()
+    nameInput.value = name
     saveButton.disabled = true
     saveButton.setAttribute('aria-busy', 'true')
     try {
-      await api('/api/workspace', { method: 'PATCH', body: { name: new FormData(workspaceNameForm).get('name') } })
-      location.reload()
+      await api('/api/workspace', { method: 'PATCH', body: { name } })
+      savedName = name
+      for (const workspaceLabel of document.querySelectorAll('[data-workspace-name]')) workspaceLabel.textContent = name
+      Xxd.toast(m.client.settings.workspace.saved, { tone: 'success' })
     } catch (error) {
-      showFieldError(document.getElementById('workspace-name'), error)
+      showFieldError(nameInput, error)
       saveButton.disabled = false
+    } finally {
       saveButton.removeAttribute('aria-busy')
     }
   })
@@ -499,31 +504,179 @@ function wireInvites() {
   })
 }
 
-// The table and the audit log below it both change, so the page reloads after each action.
+function updateContentRow(row, { artifactId, title, state, takesDown }) {
+  row.dataset.state = state
+  const checkbox = row.querySelector('[data-content-select]')
+  if (checkbox) {
+    checkbox.dataset.rowState = state
+    checkbox.checked = false
+  }
+  const stateCell = row.querySelector('[data-content-state-cell]')
+  const actionCell = row.querySelector('[data-content-action-cell]')
+  if (state === 'removed') {
+    const label = takesDown ? m.client.settings.content.removedBadge : m.client.settings.content.deletedBadge
+    stateCell?.replaceChildren(element('span', { className: 'xxd-badge', 'data-tone': 'danger' }, label))
+    actionCell?.replaceChildren(element('button', { type: 'button', className: 'xxd-btn', 'data-size': 'xs', 'data-restore-artifact': artifactId, 'data-title': title }, m.settings.workspace.content.restore))
+  } else {
+    stateCell?.replaceChildren(element('span', { className: 'xxd-badge' }, m.client.settings.content.activeBadge))
+    actionCell?.replaceChildren(
+      element(
+        'button',
+        {
+          type: 'button',
+          className: 'xxd-btn',
+          'data-variant': 'danger-outline',
+          'data-size': 'xs',
+          'data-remove-artifact': artifactId,
+          'data-title': title,
+          'data-takes-down': takesDown ? '' : false,
+        },
+        takesDown ? m.labels.removal.takeDown : m.labels.removal.remove,
+      ),
+    )
+  }
+}
+
+// Delegated in-place updates for the content workbench (zero full-page reloads), plus batch takedown and restore.
 function wireContentAdministration() {
-  for (const removeButton of document.querySelectorAll('[data-remove-artifact]')) {
-    removeButton.addEventListener('click', async () => {
+  for (const navigatingSelect of document.querySelectorAll('select[data-settings-navigate]')) {
+    navigatingSelect.addEventListener('change', () => { location.href = navigatingSelect.value })
+  }
+  const table = document.getElementById('content-table')
+  if (!table) return
+  const selectAll = document.getElementById('content-select-all')
+  const batchBar = document.getElementById('content-batch-bar')
+  const batchCount = batchBar?.querySelector('[data-batch-count]')
+  const batchRemoveButton = batchBar?.querySelector('[data-batch-remove]')
+  const batchRestoreButton = batchBar?.querySelector('[data-batch-restore]')
+  const batchClearButton = batchBar?.querySelector('[data-batch-clear]')
+
+  const selectedCheckboxes = () => [...table.querySelectorAll('[data-content-select]:checked')]
+  const allCheckboxes = () => [...table.querySelectorAll('[data-content-select]')]
+
+  const syncBatchBar = () => {
+    const selected = selectedCheckboxes()
+    const total = allCheckboxes().length
+    if (selectAll) {
+      selectAll.checked = total > 0 && selected.length === total
+      selectAll.indeterminate = selected.length > 0 && selected.length < total
+    }
+    if (!batchBar) return
+    batchBar.hidden = selected.length === 0
+    if (batchCount) batchCount.textContent = m.client.settings.content.selectedCount(selected.length)
+    if (batchRemoveButton) batchRemoveButton.hidden = !selected.some(checkbox => checkbox.dataset.rowState === 'active')
+    if (batchRestoreButton) batchRestoreButton.hidden = !selected.some(checkbox => checkbox.dataset.rowState === 'removed')
+  }
+
+  selectAll?.addEventListener('change', () => {
+    for (const checkbox of allCheckboxes()) checkbox.checked = selectAll.checked
+    syncBatchBar()
+  })
+
+  table.addEventListener('change', event => {
+    if (event.target.closest('[data-content-select]')) syncBatchBar()
+  })
+
+  batchClearButton?.addEventListener('click', () => {
+    for (const checkbox of allCheckboxes()) checkbox.checked = false
+    syncBatchBar()
+  })
+
+  batchRemoveButton?.addEventListener('click', async () => {
+    const targets = selectedCheckboxes().filter(checkbox => checkbox.dataset.rowState === 'active')
+    if (targets.length === 0) return
+    const confirmed = await Xxd.confirmDialog({
+      title: m.client.settings.content.batchRemoveTitle(targets.length),
+      message: m.client.settings.content.batchRemoveMessage,
+      confirmLabel: m.client.settings.content.batchRemoveConfirm,
+      cancelLabel: m.client.dialog.cancel,
+      closeLabel: m.client.dialog.close,
+      tone: 'danger',
+    })
+    if (!confirmed) return
+    let succeeded = 0
+    let failed = 0
+    await Xxd.runBusy(batchRemoveButton, async () => {
+      for (const checkbox of targets) {
+        const artifactId = checkbox.dataset.contentSelect
+        const row = checkbox.closest('tr')
+        const removeButton = row?.querySelector('[data-remove-artifact]')
+        const takesDown = removeButton ? 'takesDown' in removeButton.dataset : true
+        try {
+          await removeArtifact(artifactId)
+          if (row) updateContentRow(row, { artifactId, title: checkbox.dataset.title ?? '', state: 'removed', takesDown })
+          succeeded++
+        } catch {
+          failed++
+        }
+      }
+    })
+    syncBatchBar()
+    if (failed === 0) Xxd.toast(m.client.settings.content.batchRemoved(succeeded), { tone: 'success' })
+    else Xxd.toast(m.client.settings.content.batchPartial({ succeeded, failed }), { tone: 'warning' })
+  })
+
+  batchRestoreButton?.addEventListener('click', async () => {
+    const targets = selectedCheckboxes().filter(checkbox => checkbox.dataset.rowState === 'removed')
+    if (targets.length === 0) return
+    let succeeded = 0
+    let failed = 0
+    await Xxd.runBusy(batchRestoreButton, async () => {
+      for (const checkbox of targets) {
+        const artifactId = checkbox.dataset.contentSelect
+        const row = checkbox.closest('tr')
+        try {
+          await restoreArtifact(artifactId)
+          if (row) updateContentRow(row, { artifactId, title: checkbox.dataset.title ?? '', state: 'active', takesDown: true })
+          succeeded++
+        } catch {
+          failed++
+        }
+      }
+    })
+    syncBatchBar()
+    if (failed === 0) Xxd.toast(m.client.settings.content.batchRestored(succeeded), { tone: 'success' })
+    else Xxd.toast(m.client.settings.content.batchPartial({ succeeded, failed }), { tone: 'warning' })
+  })
+
+  table.addEventListener('click', async event => {
+    const removeButton = event.target.closest('[data-remove-artifact]')
+    if (removeButton) {
       const takesDown = 'takesDown' in removeButton.dataset
-      const confirmed = await confirmArtifactRemoval(removeButton.dataset.title, takesDown)
+      const title = removeButton.dataset.title ?? ''
+      const artifactId = removeButton.dataset.removeArtifact
+      const confirmed = await confirmArtifactRemoval(title, takesDown)
       if (!confirmed) return
+      removeButton.setAttribute('aria-busy', 'true')
       try {
-        await removeArtifact(removeButton.dataset.removeArtifact)
-        location.reload()
+        await removeArtifact(artifactId)
+        const row = removeButton.closest('tr')
+        if (row) updateContentRow(row, { artifactId, title, state: 'removed', takesDown })
+        syncBatchBar()
+        Xxd.toast(removalText(takesDown).done(title), { tone: 'success' })
       } catch (error) {
+        removeButton.removeAttribute('aria-busy')
         Xxd.toast(removalText(takesDown).failed(userMessageOf(error)), { tone: 'danger' })
       }
-    })
-  }
-  for (const restoreButton of document.querySelectorAll('[data-restore-artifact]')) {
-    restoreButton.addEventListener('click', async () => {
+      return
+    }
+    const restoreButton = event.target.closest('[data-restore-artifact]')
+    if (restoreButton) {
+      const title = restoreButton.dataset.title ?? ''
+      const artifactId = restoreButton.dataset.restoreArtifact
+      restoreButton.setAttribute('aria-busy', 'true')
       try {
-        await restoreArtifact(restoreButton.dataset.restoreArtifact)
-        location.reload()
+        await restoreArtifact(artifactId)
+        const row = restoreButton.closest('tr')
+        if (row) updateContentRow(row, { artifactId, title, state: 'active', takesDown: true })
+        syncBatchBar()
+        Xxd.toast(m.client.restore.done(title), { tone: 'success' })
       } catch (error) {
+        restoreButton.removeAttribute('aria-busy')
         Xxd.toast(m.client.restore.failed(userMessageOf(error)), { tone: 'danger' })
       }
-    })
-  }
+    }
+  })
 }
 
 // Leaving and deleting both end in the personal workspace, which the answer has already switched to.
