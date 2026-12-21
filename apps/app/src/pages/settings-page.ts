@@ -9,13 +9,14 @@ import { INVITE_LIFETIME_DAYS } from '../api/invite-api.ts'
 import { MAX_PUBLISHES_PER_PERSON_PER_DAY, PUBLISHES_PER_PERSON_PER_DAY, WORKSPACE_LIMITS, workspaceLimitsOf } from '../api/publish-limits.ts'
 import { People } from '../people.ts'
 import { ArtifactLabels } from './artifact-labels.ts'
+import { formatBytes } from './format-bytes.ts'
 import { html, SafeHtml } from './html.ts'
 import { PageShell } from './page-shell.ts'
 import { SETTINGS_SECTION_ICONS, THEME_CHOICES, WIDE_SETTINGS_SECTIONS, type SettingsSection, type ThemeChoice } from './settings-sections.ts'
 
 export const CONTENT_STATUSES = ['all', 'active', 'public_link', 'removed'] as const
 export type ContentStatus = (typeof CONTENT_STATUSES)[number]
-export const CONTENT_SORTS = ['updated', 'title'] as const
+export const CONTENT_SORTS = ['updated', 'size', 'title'] as const
 export type ContentSort = (typeof CONTENT_SORTS)[number]
 export const CONTENT_PAGE_SIZE = 30
 
@@ -41,6 +42,8 @@ export interface AuditQuery {
 /** What only an admin sees: every artifact of the workspace as metadata, and the latest audit events. */
 export interface WorkspaceAdministration {
   artifacts: OpenedArtifact[]
+  /** Total stored file bytes per artifact across all versions. */
+  fileBytes?: Map<string, number>
   auditEvents: AuditEvent[]
   /** Authors, removers, actors and members, by user id. */
   names: Map<string, string>
@@ -431,8 +434,13 @@ ${SettingsPage.#lifecycleSection(m, identity)}`
         summary.slug.toLowerCase().includes(searchText)
       return matchesAuthor && matchesSearch
     })
+    const sizeOf = (artifactId: string) => administration.fileBytes?.get(artifactId) ?? 0
     const ordered =
-      query.sort === 'title' ? [...filtered].sort((left, right) => left.summary.title.localeCompare(right.summary.title, m.meta.lang)) : filtered
+      query.sort === 'title'
+        ? [...filtered].sort((left, right) => left.summary.title.localeCompare(right.summary.title, m.meta.lang))
+        : query.sort === 'size'
+          ? [...filtered].sort((left, right) => sizeOf(right.summary.artifactId) - sizeOf(left.summary.artifactId) || right.summary.updatedAt - left.summary.updatedAt)
+          : filtered
     const total = ordered.length
     const totalPages = Math.max(1, Math.ceil(total / CONTENT_PAGE_SIZE))
     const currentPage = Math.min(Math.max(1, query.page), totalPages)
@@ -456,6 +464,7 @@ ${SettingsPage.#lifecycleSection(m, identity)}`
     <td><div class="content-table__name">${titleCell}${metaParts ? html`<span class="xxd-text content-table__sub" data-variant="caption">${metaParts}</span>` : ''}</div></td>
     <td><span class="xxd-cluster content-table__author">${PageShell.avatar(authorName, { size: 'sm' })}<span class="xxd-text" data-variant="secondary">${authorName}</span></span></td>
     <td data-content-state-cell>${SettingsPage.#contentState(m, summary, administration.names, now)}</td>
+    <td><span class="xxd-text xxd-mono" data-variant="secondary">${formatBytes(sizeOf(summary.artifactId))}</span></td>
     <td><span class="xxd-text" data-variant="secondary">${PageShell.relativeTime(m, summary.updatedAt, now)}</span></td>
     <td class="xxd-table__actions" data-content-action-cell>${SettingsPage.#contentAction(m, openedArtifact, identity)}</td>
   </tr>`
@@ -508,7 +517,7 @@ ${SettingsPage.#lifecycleSection(m, identity)}`
 ${
   pageRows.length > 0
     ? html`<div class="xxd-table-wrap"><table class="xxd-table content-table stack-table" id="content-table">
-  <thead><tr><th class="content-table__check"><input type="checkbox" class="xxd-check" id="content-select-all" aria-label="${content.selectAll}"></th><th>${content.columns.title}</th><th>${content.columns.author}</th><th>${content.columns.state}</th><th>${content.columns.updated}</th><th class="xxd-table__actions"><span class="xxd-sr-only">${m.settings.actions}</span></th></tr></thead>
+  <thead><tr><th class="content-table__check"><input type="checkbox" class="xxd-check" id="content-select-all" aria-label="${content.selectAll}"></th><th>${content.columns.title}</th><th>${content.columns.author}</th><th>${content.columns.state}</th><th>${content.columns.size}</th><th>${content.columns.updated}</th><th class="xxd-table__actions"><span class="xxd-sr-only">${m.settings.actions}</span></th></tr></thead>
   <tbody>${pageRows.map(row)}</tbody>
 </table></div>${pagination}`
     : html`<section class="xxd-empty">

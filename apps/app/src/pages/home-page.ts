@@ -1,8 +1,9 @@
 import type { Messages } from '../i18n/messages.ts'
-import { ArtifactPath, type ArtifactVisibility, type CommentThread, type DeletedWorkspace } from '@open-artifact/core'
+import { ArtifactPath, ArtifactRemoval, type ArtifactVisibility, type CommentThread, type DeletedWorkspace } from '@open-artifact/core'
 import type { OpenedArtifact } from '../access/artifact-gate.ts'
 import type { Identity } from '../auth/request-identity.ts'
 import { ArtifactLabels } from './artifact-labels.ts'
+import { formatBytes } from './format-bytes.ts'
 import { html, SafeHtml } from './html.ts'
 import { type IconName, PageShell } from './page-shell.ts'
 
@@ -18,6 +19,7 @@ export type HomeView = (typeof HOME_VIEWS)[number]
 export const HOME_VISIBILITIES = ['workspace', 'private', 'specified', 'public_link'] as const satisfies readonly ArtifactVisibility[]
 /** Cards on the page at first, and how many more each further load brings. */
 export const HOME_PAGE_SIZE = 24
+export const REMOVED_PAGE_SIZE = 30
 
 export interface HomeQuery {
   filter: HomeFilter
@@ -29,6 +31,8 @@ export interface HomeQuery {
   view: HomeView
   /** How many matching artifacts come before the first card shown. */
   from: number
+  /** 1-based page number for paginated trash view (`?filter=removed&page=...`). */
+  page?: number
 }
 
 /** One screenful of a listing: the cards to show, how many match in all, and where the next screenful starts. */
@@ -122,7 +126,12 @@ export class HomeListing {
       const matchesAuthor = query.author === null || summary.authorId === query.author
       const matchesAgent = query.agent === null || HomeListing.sourceOf(summary.publishedVia) === query.agent
       const matchesVisibility = query.visibility === null || summary.sharing.visibility === query.visibility
-      const searchedFields = [summary.title, authorNames.get(summary.authorId) ?? '', ArtifactLabels.publishedVia(m, summary.publishedVia)]
+      const searchedFields = [
+        summary.title,
+        authorNames.get(summary.authorId) ?? '',
+        summary.removal ? (authorNames.get(summary.removal.removedBy) ?? '') : '',
+        ArtifactLabels.publishedVia(m, summary.publishedVia),
+      ]
       const matchesSearch = searchText === '' || searchedFields.some(field => field.toLowerCase().includes(searchText))
       return matchesAuthor && matchesAgent && matchesVisibility && matchesSearch
     })
@@ -204,8 +213,14 @@ export interface HomeModel {
   deletedWorkspaces: DeletedWorkspace[]
   /** Names of the workspaces, other than the current one, that shared artifacts come from. */
   workspaceNames: Map<string, string>
-  /** Signed preview addresses of the cards on this page. */
+  /** Signed preview addresses of the cards on this page (for live iframe fallback). */
   previewUrls: Map<string, string>
+  /** Signed optional static cover image URLs (cards with `_cover.*` render `<img>` with 0 iframes). */
+  coverUrls?: Map<string, string>
+  /** Per-artifact total file bytes across all versions (loaded for Recently deleted). */
+  fileBytes?: Map<string, number>
+  /** Origin for building copyable absolute links in quick actions. */
+  appOrigin?: string
   /** Removed on the viewer page a moment ago; the page offers to undo it. */
   justRemoved: OpenedArtifact | null
   usercontentOrigin: string
@@ -236,9 +251,33 @@ export class HomePage {
   static render(model: HomeModel): Response {
     const topBarMiddle = html`${PageShell.workspaceSwitcher(model.m, model.identity, model.deletedWorkspaces, model.now)}${PageShell.searchButton(model.m, model.query.search)}<a class="xxd-btn app-topbar__action" data-variant="ghost" data-size="sm" href="/settings/agents">${PageShell.icon('Bot')}${model.m.home.connectAgents}</a>`
     const main = model.query.filter === 'removed' ? HomePage.#removedSection(model.listing.matching(model.m, model.query, model.authorNames), model) : HomePage.#artifactsSection(model)
+    const renameDialog = model.query.filter === 'removed' ? '' : HomePage.#renameDialog(model.m)
     const body = html`${PageShell.topBar(model.m, model.identity, topBarMiddle)}${PageShell.withSidebar(HomePage.#sidebar(model), main)}
+${renameDialog}
 ${PageShell.jsonData('home-config', { justRemoved: HomePage.#justRemovedJson(model.justRemoved) })}`
     return PageShell.render({ m: model.m, title: 'Open Artifact', body, scripts: ['common.js', 'home.js'], frameOrigin: model.usercontentOrigin })
+  }
+
+  static #renameDialog(m: Messages): SafeHtml {
+    const words = m.home.cardActions
+    return html`<dialog class="xxd-dialog" id="rename-artifact-dialog" aria-labelledby="rename-artifact-title">
+  <div class="xxd-dialog__header">
+    <h2 class="xxd-dialog__title" id="rename-artifact-title">${words.renameTitle}</h2>
+    <button type="button" class="xxd-btn" data-variant="ghost" data-icon-only data-size="sm" data-close-rename aria-label="${m.client.dialog.close}">${PageShell.icon('X', 16)}</button>
+  </div>
+  <form class="xxd-stack" id="rename-artifact-form" novalidate>
+    <div class="xxd-dialog__body">
+      <div class="xxd-field">
+        <label class="xxd-label" for="rename-artifact-input">${words.renameLabel}</label>
+        <input class="xxd-input" id="rename-artifact-input" name="title" maxlength="200" required data-error-required="${words.renameRequired}">
+      </div>
+    </div>
+    <div class="xxd-dialog__footer">
+      <button type="button" class="xxd-btn" data-variant="ghost" data-close-rename>${m.client.dialog.cancel}</button>
+      <button type="submit" class="xxd-btn" data-variant="primary">${words.renameSave}</button>
+    </div>
+  </form>
+</dialog>`
   }
 
   static #artifactsSection(model: HomeModel): SafeHtml {
@@ -370,29 +409,83 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
     return html`<p class="xxd-text home-result-line" data-variant="secondary" role="status">${line}</p>`
   }
 
-  // Removed artifacts have no page to open; the list offers 恢复, and 永久删除 to free their space before the purge.
+  // Removed artifacts have no page to open; the workbench offers search, pagination, per-item size, and batch restore/purge.
   static #removedSection(removedArtifacts: OpenedArtifact[], model: HomeModel): SafeHtml {
-    const { m } = model
+    const { m, query } = model
+    const table = m.home.removedTable
+    const totalAll = model.listing.countFor('removed')
+    const searchText = query.search.trim()
+    const total = removedArtifacts.length
+    const totalPages = Math.max(1, Math.ceil(total / REMOVED_PAGE_SIZE))
+    const currentPage = Math.min(Math.max(1, query.page ?? 1), totalPages)
+    const start = (currentPage - 1) * REMOVED_PAGE_SIZE
+    const pageRows = removedArtifacts.slice(start, start + REMOVED_PAGE_SIZE)
     const header = html`<header class="xxd-page-header">
-  <div class="xxd-page-header__row"><h1 class="xxd-page-header__title">${m.home.filters.removed}</h1></div>
+  <div class="xxd-page-header__row"><h1 class="xxd-page-header__title">${m.home.filters.removed}${totalAll > 0 ? html`<span class="home-count">${String(totalAll)}</span>` : ''}</h1></div>
   <p class="xxd-page-header__desc">${m.home.filterDescriptions.removed}</p>
 </header>`
-    if (removedArtifacts.length === 0) return html`${header}${HomePage.#emptyState({ icon: 'Trash2', ...m.home.empty.filters.removed, actions: [] })}`
+    if (totalAll === 0) return html`${header}${HomePage.#emptyState({ icon: 'Trash2', ...m.home.empty.filters.removed, actions: [] })}`
+
+    const removedPath = (nextPage: number, nextSearch: string = searchText) => {
+      const params = new URLSearchParams({ filter: 'removed' })
+      if (nextSearch !== '') params.set('q', nextSearch)
+      if (nextPage > 1) params.set('page', String(nextPage))
+      return `/?${params.toString()}`
+    }
+    const toolbar = html`<div class="settings-toolbar removed-toolbar">
+  <form class="settings-toolbar__search" action="/" method="get">
+    <input type="hidden" name="filter" value="removed">
+    ${PageShell.icon('Search', 14)}
+    <input class="settings-toolbar__input" type="search" name="q" value="${query.search}" placeholder="${table.searchPlaceholder}" aria-label="${table.searchPlaceholder}">
+    ${searchText !== '' ? html`<a class="settings-toolbar__clear" href="${removedPath(1, '')}" aria-label="${table.clearSearch}">${PageShell.icon('X', 14)}</a>` : ''}
+  </form>
+</div>
+<div class="settings-batch-bar" id="removed-batch-bar" hidden>
+  <span class="settings-batch-bar__count" data-removed-batch-count></span>
+  <button type="button" class="xxd-btn" data-size="xs" data-batch-restore-removed>${PageShell.icon('RotateCcw', 14)}${table.batchRestore}</button>
+  <button type="button" class="xxd-btn" data-variant="danger-outline" data-size="xs" data-batch-purge-removed>${PageShell.icon('Trash2', 14)}${table.batchPurge}</button>
+  <button type="button" class="xxd-btn" data-variant="ghost" data-size="xs" data-removed-batch-clear>${table.clearSelection}</button>
+</div>`
+
+    if (pageRows.length === 0) {
+      return html`${header}${toolbar}${HomePage.#emptyState({
+        icon: 'SearchX',
+        title: m.home.empty.searchTitle(searchText),
+        text: m.home.empty.searchText,
+        actions: [{ label: m.home.empty.clearSearch, href: removedPath(1, ''), primary: false }],
+      })}`
+    }
+
     const row = ({ summary }: OpenedArtifact) => {
       const removal = summary.removal
       if (removal === null) throw new Error(`Artifact ${summary.artifactId} is listed as removed but has no removal`)
+      const bytes = model.fileBytes?.get(summary.artifactId) ?? 0
       return html`<tr data-removed-row="${summary.artifactId}">
+    <td class="content-table__check"><input type="checkbox" class="xxd-check" data-removed-select="${summary.artifactId}" data-title="${summary.title}" aria-label="${table.selectRow(summary.title)}"></td>
     <td>${summary.title}</td>
     <td><span class="xxd-text" data-variant="secondary">${ArtifactLabels.removedBy(m, model.authorNames.get(removal.removedBy) ?? '', removal.removedAsAdmin)} · ${PageShell.relativeTime(m, removal.removedAt, model.now)}</span></td>
+    <td><span class="xxd-text xxd-mono" data-variant="secondary">${formatBytes(bytes)}</span></td>
     <td><span class="xxd-text" data-variant="secondary">${ArtifactLabels.purgeIn(m, removal.purgeAt, model.now)}</span></td>
-    <td class="xxd-table__actions"><button type="button" class="xxd-btn" data-size="xs" data-restore-artifact="${summary.artifactId}" data-title="${summary.title}">${PageShell.icon('RotateCcw', 14)}${m.home.removedTable.restore}</button>
-      <button type="button" class="xxd-btn" data-size="xs" data-variant="danger-outline" data-purge-artifact="${summary.artifactId}" data-title="${summary.title}">${PageShell.icon('Trash2', 14)}${m.home.removedTable.purge}</button></td>
+    <td class="xxd-table__actions"><button type="button" class="xxd-btn" data-size="xs" data-restore-artifact="${summary.artifactId}" data-title="${summary.title}">${PageShell.icon('RotateCcw', 14)}${table.restore}</button>
+      <button type="button" class="xxd-btn" data-size="xs" data-variant="danger-outline" data-purge-artifact="${summary.artifactId}" data-title="${summary.title}">${PageShell.icon('Trash2', 14)}${table.purge}</button></td>
   </tr>`
     }
-    return html`${header}<div class="xxd-table-wrap"><table class="xxd-table stack-table">
-  <thead><tr><th>${m.home.removedTable.title}</th><th>${m.home.removedTable.removed}</th><th>${m.home.removedTable.kept}</th><th class="xxd-table__actions"><span class="xxd-sr-only">${m.home.removedTable.actions}</span></th></tr></thead>
-  <tbody>${removedArtifacts.map(row)}</tbody>
-</table></div>`
+
+    const pagination =
+      totalPages > 1
+        ? html`<nav class="settings-pagination" aria-label="${m.home.filters.removed}">
+  <span class="xxd-text" data-variant="secondary">${table.pagination({ page: currentPage, totalPages, total })}</span>
+  <div class="xxd-cluster">
+    ${currentPage > 1 ? html`<a class="xxd-btn" data-size="sm" href="${removedPath(currentPage - 1)}">${PageShell.icon('ChevronLeft', 14)}${table.prevPage}</a>` : html`<button type="button" class="xxd-btn" data-size="sm" disabled>${PageShell.icon('ChevronLeft', 14)}${table.prevPage}</button>`}
+    ${currentPage < totalPages ? html`<a class="xxd-btn" data-size="sm" href="${removedPath(currentPage + 1)}">${table.nextPage}${PageShell.icon('ChevronRight', 14)}</a>` : html`<button type="button" class="xxd-btn" data-size="sm" disabled>${table.nextPage}${PageShell.icon('ChevronRight', 14)}</button>`}
+  </div>
+</nav>`
+        : html`<p class="xxd-text settings-pagination__summary" data-variant="secondary">${table.pagination({ page: currentPage, totalPages, total })}</p>`
+
+    return html`${header}${toolbar}<div class="xxd-table-wrap"><table class="xxd-table content-table stack-table" id="removed-table">
+  <thead><tr><th class="content-table__check"><input type="checkbox" class="xxd-check" id="removed-select-all" aria-label="${table.selectAll}"></th><th>${table.title}</th><th>${table.removed}</th><th>${table.size}</th><th>${table.kept}</th><th class="xxd-table__actions"><span class="xxd-sr-only">${table.actions}</span></th></tr></thead>
+  <tbody>${pageRows.map(row)}</tbody>
+</table></div>${pagination}`
   }
 
   static #justRemovedJson(justRemoved: OpenedArtifact | null) {
@@ -442,7 +535,7 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
     return html`${earlier}<div class="xxd-grid artifact-grid" data-artifact-grid>${page.artifacts.map(openedArtifact => HomePage.#card(openedArtifact, model))}</div>${more}`
   }
 
-  /** Compact list view: zero iframes, full untruncated titles and summaries for scanning large workspaces. */
+  /** Compact list view: zero iframes, full untruncated titles, summaries, and inline quick actions. */
   static #list(model: HomeModel): SafeHtml {
     const { m, query, page } = model
     const cols = m.home.listTable
@@ -450,16 +543,17 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
       ? ''
       : html`<p class="home-more"><a class="xxd-btn" href="${HomePage.#homePath({ ...query, from: page.nextFrom })}" data-load-more>${m.home.loadMore(page.total - page.nextFrom)}</a></p>`
     const earlier = query.from > 0 ? html`<p class="home-more"><a class="xxd-btn" data-variant="ghost" href="${HomePage.#homePath({ ...query, from: 0 })}">${PageShell.icon('ArrowLeft', 14)}${m.home.backToFirst}</a></p>` : ''
-    const row = ({ summary }: OpenedArtifact) => {
+    const row = (openedArtifact: OpenedArtifact) => {
+      const { summary } = openedArtifact
       const unresolvedCount = model.listing.unresolvedCount(summary.artifactId)
       const forAgentCount = model.listing.forAgentCount(summary.artifactId)
       const authorName = model.authorNames.get(summary.authorId) ?? ''
       const visibility = summary.sharing.visibility
       const otherWorkspace = model.workspaceNames.get(summary.workspaceId)
       const commentsText = m.home.unresolvedComments({ count: unresolvedCount, forAgent: forAgentCount })
-      return html`<tr>
+      return html`<tr data-artifact-card="${summary.artifactId}" data-artifact-title="${summary.title}">
     <td class="artifact-list__title-cell">
-      <a class="xxd-link artifact-list__title" href="${ArtifactPath.of(summary)}" title="${summary.title}">${summary.title}</a>
+      <a class="xxd-link artifact-list__title" data-artifact-link href="${ArtifactPath.of(summary)}" title="${summary.title}">${summary.title}</a>
       ${summary.summary ? html`<span class="xxd-text artifact-list__summary" data-variant="caption">${summary.summary}</span>` : ''}
       ${otherWorkspace !== undefined ? html`<span class="xxd-badge artifact-list__workspace">${PageShell.icon('Users', 14)}${otherWorkspace}</span>` : ''}
     </td>
@@ -469,15 +563,37 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
     <td><span class="xxd-badge" ${visibility === 'public_link' ? html`data-tone="success"` : ''}>${ArtifactLabels.visibility(m, visibility)}</span></td>
     <td>${unresolvedCount > 0 ? html`<span class="xxd-badge" data-tone="warning" title="${commentsText}">${PageShell.icon('MessageSquare', 14)}${String(unresolvedCount)}</span>` : html`<span class="xxd-text" data-variant="secondary">—</span>`}</td>
     <td><span class="artifact-card__when">${summary.version > 1 ? html`<span class="xxd-mono">v${summary.version}</span>` : ''}${PageShell.relativeTime(m, summary.updatedAt, model.now)}</span></td>
+    <td class="xxd-table__actions artifact-list__actions">${HomePage.#quickActions(openedArtifact, model, 'list')}</td>
   </tr>`
     }
     return html`${earlier}<div class="xxd-table-wrap"><table class="xxd-table artifact-list-table stack-table" data-interactive>
-  <thead><tr><th>${cols.title}</th><th>${cols.author}</th><th>${cols.visibility}</th><th>${cols.comments}</th><th>${cols.updated}</th></tr></thead>
+  <thead><tr><th>${cols.title}</th><th>${cols.author}</th><th>${cols.visibility}</th><th>${cols.comments}</th><th>${cols.updated}</th><th class="xxd-table__actions"><span class="xxd-sr-only">${cols.actions}</span></th></tr></thead>
   <tbody data-artifact-grid>${page.artifacts.map(row)}</tbody>
 </table></div>${more}`
   }
 
-  static #card({ summary }: OpenedArtifact, model: HomeModel): SafeHtml {
+  static #quickActions(openedArtifact: OpenedArtifact, model: HomeModel, surface: 'card' | 'list'): SafeHtml {
+    const { summary, permissions } = openedArtifact
+    const { m, identity } = model
+    const actions = m.home.cardActions
+    const path = ArtifactPath.of(summary)
+    const fullUrl = model.appOrigin ? `${model.appOrigin}${path}` : path
+    const menuId = `artifact-actions-${surface}-${summary.artifactId}`
+    const takesDown = ArtifactRemoval.isTakedown(identity.userId, summary.authorId)
+    const hasMenu = permissions.canRename || permissions.canRemove
+    const copyButton = html`<button type="button" class="${surface === 'card' ? 'artifact-card__action-btn artifact-card__action-copy' : 'xxd-btn'}" ${surface === 'list' ? html`data-variant="ghost" data-icon-only data-size="xs"` : ''} data-copy-artifact-url="${fullUrl}" aria-label="${actions.copyLink}" title="${actions.copyLink}">${PageShell.icon('Copy', 14)}</button>`
+    if (!hasMenu) {
+      return surface === 'card' ? html`<div class="artifact-card__actions" data-single-action>${copyButton}</div>` : copyButton
+    }
+    const menuItems = html`<button type="button" class="xxd-menu__item" role="menuitem" data-copy-artifact-url="${fullUrl}">${PageShell.icon('Copy', 14)}<span>${actions.copyLink}</span></button>
+      ${permissions.canRename ? html`<button type="button" class="xxd-menu__item" role="menuitem" data-rename-artifact="${summary.artifactId}" data-title="${summary.title}">${PageShell.icon('Pen', 14)}<span>${actions.rename}</span></button>` : ''}
+      ${permissions.canRemove ? html`<button type="button" class="xxd-menu__item" role="menuitem" data-tone="danger" data-remove-artifact="${summary.artifactId}" data-title="${summary.title}" ${takesDown ? new SafeHtml('data-takes-down') : ''}>${PageShell.icon('Trash2', 14)}<span>${ArtifactLabels.removal(m, takesDown)}</span></button>` : ''}`
+    const moreButton = html`<button type="button" class="${surface === 'card' ? 'artifact-card__action-btn artifact-card__action-more' : 'xxd-btn'}" ${surface === 'list' ? html`data-variant="ghost" data-icon-only data-size="xs"` : ''} data-xxd-menu="${menuId}" aria-label="${actions.more(summary.title)}" title="${actions.more(summary.title)}">${PageShell.icon('Ellipsis', 14)}</button><div class="xxd-menu" id="${menuId}" role="menu" popover>${menuItems}</div>`
+    return surface === 'card' ? html`<div class="artifact-card__actions">${copyButton}${moreButton}</div>` : html`<span class="xxd-cluster artifact-list__action-group">${copyButton}${moreButton}</span>`
+  }
+
+  static #card(openedArtifact: OpenedArtifact, model: HomeModel): SafeHtml {
+    const { summary } = openedArtifact
     const { m } = model
     const unresolvedCount = model.listing.unresolvedCount(summary.artifactId)
     const forAgentCount = model.listing.forAgentCount(summary.artifactId)
@@ -491,23 +607,29 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
     const commentBadge = unresolvedCount > 0 ? html`<span class="artifact-chip artifact-chip--comments" title="${commentsText}"><span class="artifact-chip__dot"></span>${PageShell.icon('MessageSquare', 14)}<span aria-hidden="true">${String(unresolvedCount)}</span><span class="xxd-sr-only">${commentsText}</span></span>` : ''
     const otherWorkspace = model.workspaceNames.get(summary.workspaceId)
     const workspaceBadge = otherWorkspace === undefined ? '' : html`<span class="artifact-chip" title="${m.home.fromWorkspace(otherWorkspace)}">${PageShell.icon('Users', 14)}${otherWorkspace}</span>`
-    const previewUrl = model.previewUrls.get(summary.artifactId)
-    // Preview iframes are mounted lazily and recycled off-screen by home.js PreviewPool via data-preview-src.
-    return html`<a class="xxd-card artifact-card" href="${ArtifactPath.of(summary)}">
-  <div class="xxd-card__media artifact-cover"${previewUrl ? html` data-preview-src="${previewUrl}"` : ''}>
-    <span class="artifact-cover__sketch" aria-hidden="true"><span class="artifact-cover__title"></span><span class="artifact-cover__line"></span><span class="artifact-cover__line"></span>
-    <span class="artifact-cover__blocks"><span></span><span></span><span></span></span></span>
-    ${workspaceBadge || sharingBadge ? html`<span class="artifact-cover__chips">${workspaceBadge}${sharingBadge}</span>` : ''}
-    ${commentBadge}
-  </div>
-  <div class="xxd-card__body">
-    <div class="artifact-card__head">
-      <p class="xxd-card__title artifact-card__title" title="${summary.title}">${summary.title}</p>
-      <span class="artifact-card__when">${summary.version > 1 ? html`<span class="xxd-mono">v${summary.version}</span>` : ''}${PageShell.relativeTime(m, summary.updatedAt, model.now)}</span>
+    const coverUrl = model.coverUrls?.get(summary.artifactId)
+    const previewUrl = coverUrl ? undefined : model.previewUrls.get(summary.artifactId)
+    const coverImage = coverUrl ? html`<img class="artifact-cover__preview artifact-cover__image" src="${coverUrl}" loading="lazy" decoding="async" alt="">` : ''
+    // Static `_cover.*` files render as zero-iframe <img>; otherwise PreviewPool mounts/recycles iframes via data-preview-src.
+    return html`<article class="xxd-card artifact-card" data-artifact-card="${summary.artifactId}" data-artifact-title="${summary.title}">
+  <a class="artifact-card__link" data-artifact-link href="${ArtifactPath.of(summary)}">
+    <div class="xxd-card__media artifact-cover"${previewUrl ? html` data-preview-src="${previewUrl}"` : ''}>
+      <span class="artifact-cover__sketch" aria-hidden="true"><span class="artifact-cover__title"></span><span class="artifact-cover__line"></span><span class="artifact-cover__line"></span>
+      <span class="artifact-cover__blocks"><span></span><span></span><span></span></span></span>
+      ${coverImage}
+      ${workspaceBadge || sharingBadge ? html`<span class="artifact-cover__chips">${workspaceBadge}${sharingBadge}</span>` : ''}
+      ${commentBadge}
     </div>
-    <p class="xxd-card__meta artifact-meta" title="${publishedBy}">${PageShell.avatar(authorName, { size: 'sm' })}<span class="artifact-meta__who">${authorName}</span>${summary.publishedVia ? html`<span class="artifact-meta__agent">${PageShell.agentMark(summary.publishedVia)}${summary.publishedVia}</span>` : ''}</p>
-  </div>
-</a>`
+    <div class="xxd-card__body">
+      <div class="artifact-card__head">
+        <p class="xxd-card__title artifact-card__title" title="${summary.title}">${summary.title}</p>
+        <span class="artifact-card__when">${summary.version > 1 ? html`<span class="xxd-mono">v${summary.version}</span>` : ''}${PageShell.relativeTime(m, summary.updatedAt, model.now)}</span>
+      </div>
+      <p class="xxd-card__meta artifact-meta" title="${publishedBy}">${PageShell.avatar(authorName, { size: 'sm' })}<span class="artifact-meta__who">${authorName}</span>${summary.publishedVia ? html`<span class="artifact-meta__agent">${PageShell.agentMark(summary.publishedVia)}${summary.publishedVia}</span>` : ''}</p>
+    </div>
+  </a>
+  ${HomePage.#quickActions(openedArtifact, model, 'card')}
+</article>`
   }
 
   // A search that finds nothing is undone by clearing the search alone; each filter says what would fill it.

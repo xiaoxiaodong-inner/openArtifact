@@ -135,11 +135,11 @@ export default /** @satisfies {import('../messages').Messages['settings']} */ ({
     content: {
       title: 'Content',
       description: "Every artifact in the workspace. A taken-down artifact is hidden from everyone and its author can't restore it; an admin can restore it within 30 days. Private artifacts show only their title, and admins can't open them.",
-      columns: { title: 'Title', author: 'Author', state: 'Status', updated: 'Updated' },
+      columns: { title: 'Title', author: 'Author', state: 'Status', size: 'Size', updated: 'Updated' },
       tabs: { all: 'All', active: 'Active', public_link: 'Public links', removed: 'Deleted / Taken down' },
       searchPlaceholder: 'Search titles, authors or slugs…',
       allAuthors: 'All authors',
-      sorts: { updated: 'Recent', title: 'Title' },
+      sorts: { updated: 'Recent', size: 'Largest first', title: 'Title' },
       selectAll: 'Select all on page',
       selectRow: title => `Select “${title}”`,
       selectedCount: count => `${count} selected`,

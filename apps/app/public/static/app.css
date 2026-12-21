@@ -78,10 +78,13 @@
   .app-main { padding-inline: var(--space-4); }
 }
 
-/* Home: artifact cards. The cover is a monochrome sketch of a page until the live preview loads over it. */
+/* Home: artifact cards. The cover is a monochrome sketch of a page until the live preview or static cover loads over it. */
 .artifact-grid { --grid-min: 280px; }
-/* Every card is the same height: a long title stops at one line and shows in full on hover. */
-.artifact-card__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-md); line-height: var(--leading-md); }
+.artifact-card { position: relative; }
+.artifact-card__link { display: flex; flex-direction: column; height: 100%; color: inherit; text-decoration: none; border-radius: inherit; }
+.artifact-card__link:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+/* Up to two lines for titles so series with shared prefixes stay distinguishable while card height stays tidy. */
+.artifact-card__title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; font-size: var(--text-md); line-height: var(--leading-md); }
 .artifact-card .xxd-card__meta { font-size: var(--text-sm); }
 .artifact-cover { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--inset-md); --ratio: 4 / 3; }
 .artifact-cover__title { width: 55%; height: 10px; background: var(--line-strong); }
@@ -92,19 +95,32 @@
 /* Rendered at three times the card's width (about 770px) and scaled down: wide enough for a page's desktop layout,
    narrow enough that its content fills the cover instead of floating small in the middle of it. */
 /* On a phone a card is narrow, so its page renders at twice the width instead of three times and fills the cover. */
-@media (max-width: 640px) { .artifact-cover__preview { width: 200%; height: calc(200% + 12px); transform: scale(.5); } }
+@media (max-width: 640px) { iframe.artifact-cover__preview { width: 200%; height: calc(200% + 12px); transform: scale(.5); } }
 /* An artifact page without its own background is written for white paper, whatever theme the app is in.
    Starts transparent so the cover sketch remains visible until the preview iframe finishes loading. */
 .artifact-cover__preview { color-scheme: light; background: #fff; opacity: 0; }
 .artifact-cover__preview[data-loaded] { opacity: 1; }
 /* 12px taller than the cover, so lifting it 4px on hover never shows the cover's ground beneath it. */
-.artifact-cover__preview { position: absolute; inset: 0 auto auto 0; width: 300%; height: calc(300% + 12px); border: 0; transform: scale(calc(1 / 3)); transform-origin: 0 0; pointer-events: none; }
+iframe.artifact-cover__preview { position: absolute; inset: 0 auto auto 0; width: 300%; height: calc(300% + 12px); border: 0; transform: scale(calc(1 / 3)); transform-origin: 0 0; pointer-events: none; }
+/* Optional static cover image (`_cover.*`): zero iframes, native lazy loading, crisp top-aligned crop. */
+.artifact-cover__image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; transform: none; opacity: 1; pointer-events: none; }
 .xxd-card__media.artifact-cover { border-bottom: 1px solid var(--line); }
+/* Card quick actions float at top-right of the cover on hover/focus without colliding with bottom chips. */
+.artifact-card__actions { position: absolute; inset: var(--space-2) var(--space-2) auto auto; z-index: 2; display: flex; align-items: center; gap: 4px; }
+.artifact-card__action-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--r-sm, 6px); background: var(--paper); color: var(--ink); box-shadow: 0 1px 3px rgb(0 0 0 / .12); cursor: pointer; transition: background-color var(--motion-quick) ease, border-color var(--motion-quick) ease; }
+.artifact-card__action-btn:hover { background: var(--wash); border-color: var(--ink); }
+.artifact-card__action-btn:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .artifact-card__actions { opacity: 0; transition: opacity var(--motion-quick) ease; }
+  .artifact-card:hover .artifact-card__actions,
+  .artifact-card:focus-within .artifact-card__actions,
+  .artifact-card:has([aria-expanded="true"]) .artifact-card__actions { opacity: 1; }
+}
 /* Every card carries the same facts in the same places: the title with its version and time at the end of the line,
    then who published it and with which agent. Only a name too long for the card is ever cut short. */
-.artifact-card__head { display: flex; align-items: baseline; gap: var(--space-3); min-width: 0; }
+.artifact-card__head { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; }
 .artifact-card__head > .artifact-card__title { flex: 1 1 auto; min-width: 0; margin: 0; }
-.artifact-card__when { flex: none; color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
+.artifact-card__when { flex: none; margin-top: 2px; color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
 .artifact-card__when > .xxd-mono + time::before { content: "·"; padding-inline: var(--space-1-5); }
 .artifact-meta { display: flex; align-items: center; margin: 0; white-space: nowrap; }
 .artifact-meta > .xxd-avatar { flex: none; --avatar-size: 20px; margin-inline-end: var(--space-2); font-size: 10px; }
@@ -342,6 +358,7 @@
 .artifact-list__title { display: block; font-weight: var(--weight-medium); }
 .artifact-list__summary { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; color: var(--muted); }
 .artifact-list__workspace { margin-top: var(--space-1); }
+.artifact-list__action-group { justify-content: flex-end; gap: 2px; flex-wrap: nowrap; }
 .home-more { display: flex; justify-content: center; margin: var(--space-6) 0 0; }
 .home-more:has(+ .artifact-grid), .home-more:has(+ .xxd-table-wrap) { justify-content: flex-start; margin: 0 0 var(--space-4); }
 @media (max-width: 640px) {
@@ -411,7 +428,9 @@ td .xxd-btn[data-variant="danger-outline"][data-size="xs"]:not(:hover, :focus-vi
   .xxd-btn, .xxd-menu__item, .xxd-sidebar__item, .xxd-input, .xxd-select > select, .xxd-segmented > [role="radio"], .xxd-link:not(p .xxd-link, li .xxd-link, span .xxd-link),
   .home-toolbar__search, .home-toolbar__search-input, .home-pill, .home-pill__trigger, .home-toolbar__reset, .home-view-switch__btn,
   .settings-status-tab, .settings-toolbar__search, .settings-toolbar__input, .usage-manage-link .xxd-link { min-height: 44px; }
-  .home-toolbar__search-clear, .home-pill__clear, .settings-toolbar__clear, .home-view-switch__btn { min-width: 44px; min-height: 44px; }
+  .home-toolbar__search-clear, .home-pill__clear, .settings-toolbar__clear, .home-view-switch__btn, .artifact-card__action-btn { min-width: 44px; min-height: 44px; }
+  .artifact-card__actions:not([data-single-action]) .artifact-card__action-copy { display: none; }
+  .artifact-list__actions .xxd-btn { min-width: 44px; min-height: 44px; }
   .home-toolbar__reset { display: inline-flex; align-items: center; min-width: 44px; }
   .home-view-switch__btn { justify-content: center; }
   .xxd-btn[data-icon-only] { min-width: 44px; }
@@ -427,6 +446,7 @@ td .xxd-btn[data-variant="danger-outline"][data-size="xs"]:not(:hover, :focus-vi
 /* On a phone a table's row becomes a small card: what it is on the first line, the rest beneath, actions last. */
 @media (max-width: 640px) {
   .stack-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .stack-table thead .xxd-check { display: none; }
   .stack-table, .stack-table tbody { display: block; }
   .stack-table tr { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--line); }
   .stack-table tr:last-child { border-bottom: 0; }

@@ -302,4 +302,79 @@ describe('CloudflareArtifactRepository', () => {
     expect(afterOneCall).toBe(1)
     expect(await remainingAfter()).toBe(0)
   })
+
+  it('searches and pages workspace artifacts in SQL, reports per-artifact file bytes, and detects optional static covers', async () => {
+    const withCover = await artifactRepository.create({
+      workspaceId,
+      authorId,
+      title: 'Revenue 100% Forecast',
+      slug: 'revenue-forecast',
+      visibility: 'workspace',
+      publicLinkExpiresAt: null,
+      publishedVia: 'Codex',
+      note: null,
+      excerpt: 'Quarterly metrics',
+      listed: false,
+      summary: null,
+      shareText: null,
+      files: [
+        htmlPage('<h1>Forecast</h1>'),
+        { path: '_cover.png', contentType: 'image/png', body: new Uint8Array(2048) },
+      ],
+    })
+    const secret = await artifactRepository.create({
+      workspaceId,
+      authorId,
+      title: 'Private Forecast Draft',
+      slug: 'private-forecast-draft',
+      visibility: 'private',
+      publicLinkExpiresAt: null,
+      publishedVia: null,
+      note: null,
+      excerpt: null,
+      listed: false,
+      summary: null,
+      shareText: null,
+      files: [htmlPage('<h1>Secret</h1>')],
+    })
+
+    // Literal `%` in search is escaped rather than acting as a wildcard.
+    const percentSearch = await artifactRepository.searchWorkspace(workspaceId, {
+      search: '100%',
+      removed: false,
+      visibleToUserId: authorId,
+      limit: 10,
+      offset: 0,
+    })
+    expect(percentSearch.total).toBe(1)
+    expect(percentSearch.items[0]?.artifactId).toBe(withCover.artifactId)
+    expect(percentSearch.items[0]?.coverPath).toBe('_cover.png')
+
+    // Another user does not see private artifacts through SQL visibility pre-filter.
+    const otherVisible = await artifactRepository.searchWorkspace(workspaceId, {
+      search: 'Forecast',
+      removed: false,
+      visibleToUserId: 'user-other',
+      limit: 10,
+      offset: 0,
+    })
+    expect(otherVisible.items.map(item => item.artifactId)).toEqual([withCover.artifactId])
+
+    // Per-artifact file bytes reflect all stored versions.
+    const sizes = await artifactRepository.fileBytesByArtifact(workspaceId)
+    expect(sizes.get(withCover.artifactId)).toBeGreaterThan(2048)
+    expect(sizes.get(secret.artifactId)).toBeGreaterThan(0)
+    expect((sizes.get(withCover.artifactId) ?? 0) > (sizes.get(secret.artifactId) ?? 0)).toBe(true)
+
+    // Publishing a new version without `_cover.*` clears coverPath on the summary.
+    await artifactRepository.publishOnTopOf(withCover.artifactId, 1, {
+      authorId,
+      publishedVia: 'Codex',
+      origin: { kind: 'published' },
+      note: 'Drop cover',
+      excerpt: null,
+      files: [htmlPage('<h1>v2</h1>')],
+    })
+    expect((await artifactRepository.findSummary(withCover.artifactId))?.coverPath).toBeNull()
+  })
 })

@@ -97,6 +97,24 @@ export default {
     undoFailed: message => `撤销失败：${message}`,
     /** @param {number} count */
     artifactCount: count => `${count} 个页面`,
+    linkCopied: '已复制页面链接',
+    copyFailed: '复制链接失败，请重试。',
+    /** @param {string} title */
+    renamed: title => `已重命名为「${title}」`,
+    /** @param {string} message */
+    renameFailed: message => `重命名失败：${message}`,
+    /** @param {number} count */
+    selectedCount: count => `已选 ${count} 项`,
+    /** @param {number} count */
+    batchPurgeTitle: count => `永久删除选中的 ${count} 个页面？`,
+    batchPurgeMessage: '这些页面的所有版本、评论和共享数据会立即彻底删除，不能恢复，占用的存储空间立即释放。',
+    batchPurgeConfirm: '永久删除',
+    /** @param {number} count */
+    batchRestored: count => `已恢复 ${count} 个页面`,
+    /** @param {number} count */
+    batchPurged: count => `已永久删除 ${count} 个页面`,
+    /** @param {{ succeeded: number, failed: number }} p */
+    batchPartial: ({ succeeded, failed }) => `已完成 ${succeeded} 项，${failed} 项失败。`,
   },
   login: {
     errors: {

@@ -18,7 +18,11 @@ export class ArtifactPageAddress {
   }
 
   async entryPageUrl(artifactId: string, version: number, now: number): Promise<string> {
+    return this.fileUrl(artifactId, version, ENTRY_PAGE, now)
+  }
+
+  async fileUrl(artifactId: string, version: number, path: string, now: number): Promise<string> {
     const signedPrefix = await this.#usercontentSignature.signedPrefix(artifactId, version, now + SIGNED_URL_LIFETIME_MS)
-    return `${this.usercontentOrigin}${signedPrefix}${ENTRY_PAGE}`
+    return `${this.usercontentOrigin}${signedPrefix}${path}`
   }
 }

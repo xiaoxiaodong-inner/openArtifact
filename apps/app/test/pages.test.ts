@@ -246,7 +246,7 @@ describe('home page', () => {
     const newcomerHome = await pageText('/', newcomerCookie)
     const cardOf = (title: string) => {
       const titleAt = authorHome.indexOf(`title="${title}"`)
-      return authorHome.slice(authorHome.lastIndexOf('<a class="xxd-card artifact-card"', titleAt), authorHome.indexOf('</a>', titleAt))
+      return authorHome.slice(authorHome.lastIndexOf('<article class="xxd-card artifact-card"', titleAt), authorHome.indexOf('</article>', titleAt))
     }
 
     expect(cardOf('Team roadmap')).not.toContain('工作区内可见')
@@ -543,5 +543,88 @@ describe('settings', () => {
     expect(llmsTxt).toContain(`GET ${APP_ORIGIN}/api/comments?for=me&status=open`)
     expect(llmsTxt).toContain('resolve: true')
     expect(llmsTxt).toContain(`GET ${APP_ORIGIN}/api/artifacts/{id}/data/{collection}`)
+  })
+
+  it('backs ⌘K and API search with SQL pagination, cross-workspace shared results, static covers, quick actions, trash workbench, and content size sorting', async () => {
+    const ownerCookie = await app.signIn('phase2-owner@example.com')
+    const peerCookie = await app.signIn('phase2-peer@example.com')
+    const outsiderCookie = await app.signInAlone('phase2-outsider@example.com')
+
+    // Publish an artifact with an optional static `_cover.png` and a larger payload.
+    const withCover = await app.json<{ artifactId: string }>('/api/artifacts', {
+      method: 'POST',
+      cookie: ownerCookie,
+      body: {
+        title: 'Phase2 Static Cover Report',
+        files: [
+          { path: 'index.html', content: `<h1>Big report</h1><p>${'x'.repeat(8000)}</p>` },
+          { path: '_cover.png', content: btoa('fake-png-bytes-123456'), encoding: 'base64', contentType: 'image/png' },
+        ],
+      },
+    })
+    expect(withCover.status).toBe(201)
+    const small = await app.publish({ cookie: ownerCookie }, 'Phase2 Tiny Note', '<h1>small</h1>')
+    await app.publish({ cookie: ownerCookie }, 'Phase2 Private Secret', '<h1>secret</h1>', 'private')
+
+    // Outsider publishes in their own personal workspace and shares it with owner (cross-workspace).
+    const crossWorkspace = await app.publish({ cookie: outsiderCookie }, 'Phase2 Cross-Workspace Spec', '<h1>shared</h1>', 'specified')
+    await app.grant(outsiderCookie, crossWorkspace.artifactId, 'phase2-owner@example.com', 'viewer')
+
+    // 1. SQL-backed /api/artifacts search with includeShared=true returns matching local + cross-workspace items and hides private ones from peers.
+    const ownerSearch = await app.json<{ artifacts: { title: string; workspaceName: string | null }[]; total: number; hasMore: boolean }>(
+      '/api/artifacts?q=Phase2&includeShared=true&limit=10',
+      { cookie: ownerCookie },
+    )
+    expect(ownerSearch.status).toBe(200)
+    expect(ownerSearch.body.artifacts.map(item => item.title)).toContain('Phase2 Cross-Workspace Spec')
+    expect(ownerSearch.body.artifacts.find(item => item.title === 'Phase2 Cross-Workspace Spec')?.workspaceName).toBeTruthy()
+    expect(ownerSearch.body.total).toBeGreaterThanOrEqual(4)
+
+    const peerSearch = await app.json<{ artifacts: { title: string }[]; total: number }>('/api/artifacts?q=Phase2&limit=10', { cookie: peerCookie })
+    expect(peerSearch.body.artifacts.map(item => item.title)).not.toContain('Phase2 Private Secret')
+
+    // Regression: a private artifact that previously had an individual grant must NOT leak via `total` in SQL search.
+    const formerlyShared = await app.publish({ cookie: ownerCookie }, 'Phase2 Formerly Shared Oracle', '<h1>secret</h1>', 'specified')
+    await app.grant(ownerCookie, formerlyShared.artifactId, 'phase2-peer@example.com', 'viewer')
+    await app.request(`/api/artifacts/${formerlyShared.artifactId}/sharing`, { method: 'PUT', cookie: ownerCookie, body: { visibility: 'private' } })
+    const oracleCheck = await app.json<{ artifacts: { title: string }[]; total: number }>('/api/artifacts?q=Formerly%20Shared%20Oracle&limit=10', { cookie: peerCookie })
+    expect(oracleCheck.body.artifacts).toEqual([])
+    expect(oracleCheck.body.total).toBe(0)
+
+    // Regression: non-admin `?removed=true&q=...` must NOT count or return another member's removed artifacts.
+    const otherRemoved = await app.publish({ cookie: ownerCookie }, 'Phase2 Owner Removed Only', '<h1>bye</h1>')
+    await app.request(`/api/artifacts/${otherRemoved.artifactId}`, { method: 'DELETE', cookie: ownerCookie })
+    const peerRemovedSearch = await app.json<{ artifacts: { title: string }[]; total: number }>('/api/artifacts?removed=true&q=Owner%20Removed%20Only&limit=10', { cookie: peerCookie })
+    expect(peerRemovedSearch.body.artifacts).toEqual([])
+    expect(peerRemovedSearch.body.total).toBe(0)
+
+    // 2. Home grid renders `<img class="artifact-cover__preview artifact-cover__image">` (0 iframe) for `_cover.png`, CSP allows usercontent img-src, and renders quick actions.
+    const homeResponse = await app.request('/?q=Phase2', { cookie: ownerCookie })
+    expect(homeResponse.headers.get('Content-Security-Policy')).toContain('img-src \'self\' data: http://usercontent.test')
+    const homeHtml = await homeResponse.text()
+    expect(homeHtml).toContain('class="artifact-cover__preview artifact-cover__image"')
+    expect(homeHtml).toContain('_cover.png')
+    expect(homeHtml).toContain(`data-rename-artifact="${withCover.body.artifactId}"`)
+    expect(homeHtml).toContain(`data-remove-artifact="${withCover.body.artifactId}"`)
+    expect(homeHtml).toContain('id="rename-artifact-dialog"')
+
+    // Peer (non-author, non-admin) sees copy-link action but NOT rename/remove on owner's card.
+    const peerHomeHtml = await pageText('/?q=Phase2%20Tiny', peerCookie)
+    expect(peerHomeHtml).toContain('data-copy-artifact-url=')
+    expect(peerHomeHtml).not.toContain(`data-rename-artifact="${small.artifactId}"`)
+    expect(peerHomeHtml).not.toContain(`data-remove-artifact="${small.artifactId}"`)
+
+    // 3. /settings/content?sort=size shows Size column and places the larger artifact before the tiny one.
+    const contentBySize = await pageText('/settings/content?q=Phase2&sort=size', authorCookie)
+    expect(contentBySize).toContain('占用空间')
+    expect(contentBySize.indexOf('Phase2 Static Cover Report')).toBeLessThan(contentBySize.indexOf('Phase2 Tiny Note'))
+
+    // 4. Trash workbench (`/?filter=removed`) supports search, size display, checkboxes, and batch restore/purge bar.
+    await app.request(`/api/artifacts/${small.artifactId}`, { method: 'DELETE', cookie: ownerCookie })
+    const trashHtml = await pageText('/?filter=removed&q=Phase2', ownerCookie)
+    expect(trashHtml).toContain('id="removed-table"')
+    expect(trashHtml).toContain('id="removed-batch-bar"')
+    expect(trashHtml).toContain(`data-removed-select="${small.artifactId}"`)
+    expect(trashHtml).toContain('占用空间')
   })
 })

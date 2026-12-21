@@ -84,12 +84,63 @@ export class ArtifactApi {
     return true
   }
 
-  /** `?removed=true` lists the removed artifacts the caller may restore instead of the ones they can view. */
+  /**
+   * Lists artifacts visible to the caller.
+   * - `?removed=true` lists removed artifacts the caller may restore.
+   * - Passing any query/pagination parameter (`q`, `limit`, `offset`, `includeShared`, `author`, `agent`, `visibility`, `sort`)
+   *   runs SQL-backed search & pagination and returns `{ artifacts, total, hasMore }` (merging cross-workspace shared pages when `includeShared=true`).
+   */
   async list(request: Request): Promise<Response> {
     const identity = await this.#context.requireIdentity()
-    const listsRemoved = new URL(request.url).searchParams.get('removed') === 'true'
-    const listedArtifacts = listsRemoved ? await this.#context.gate.listRestorable(identity) : await this.#context.gate.listVisible(identity)
-    return this.#listResponse(listedArtifacts)
+    const params = new URL(request.url).searchParams
+    const listsRemoved = params.get('removed') === 'true'
+    const usesQuery =
+      params.has('q') ||
+      params.has('limit') ||
+      params.has('offset') ||
+      params.has('includeShared') ||
+      params.has('author') ||
+      params.has('agent') ||
+      params.has('visibility') ||
+      params.has('sort')
+    if (!usesQuery) {
+      const listedArtifacts = listsRemoved ? await this.#context.gate.listRestorable(identity) : await this.#context.gate.listVisible(identity)
+      return this.#listResponse(listedArtifacts)
+    }
+    const requestedLimit = Number(params.get('limit') ?? '50')
+    const limit = Number.isInteger(requestedLimit) && requestedLimit >= 1 ? Math.min(requestedLimit, 200) : 50
+    const requestedOffset = Number(params.get('offset') ?? '0')
+    const offset = Number.isInteger(requestedOffset) && requestedOffset >= 0 ? requestedOffset : 0
+    const visibilityParam = params.get('visibility')
+    const visibility = VISIBILITIES.find(candidate => candidate === visibilityParam) ?? null
+    const sort = params.get('sort') === 'title' ? 'title' : 'updated'
+    const includeShared = params.get('includeShared') === 'true'
+    const page = await this.#context.gate.searchVisible(identity, {
+      search: params.get('q') ?? '',
+      authorId: params.get('author') || null,
+      agent: params.has('agent') ? params.get('agent') : null,
+      visibility,
+      removed: listsRemoved,
+      sort,
+      includeShared,
+      limit,
+      offset,
+    })
+    const currentWorkspaceId = identity.membership.workspace.workspaceId
+    const otherWorkspaceIds = [...new Set(page.items.map(item => item.summary.workspaceId).filter(id => id !== currentWorkspaceId))]
+    const [names, workspaces] = await Promise.all([
+      this.#namesOf(page.items),
+      Promise.all(otherWorkspaceIds.map(id => this.#context.repositories.workspaces.findWorkspace(id))),
+    ])
+    const workspaceNames = new Map(workspaces.flatMap(workspace => (workspace ? [[workspace.workspaceId, workspace.name] as const] : [])))
+    return Response.json({
+      artifacts: page.items.map(openedArtifact => ({
+        ...this.#summaryJson(openedArtifact, names),
+        workspaceName: workspaceNames.get(openedArtifact.summary.workspaceId) ?? null,
+      })),
+      total: page.total,
+      hasMore: page.hasMore,
+    })
   }
 
   /** Every artifact of the workspace for its admin, as metadata only: a private one comes without a link. */

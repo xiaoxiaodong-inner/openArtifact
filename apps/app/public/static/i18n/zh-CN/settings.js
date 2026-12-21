@@ -147,11 +147,11 @@ export default {
     content: {
       title: '内容管理',
       description: '工作区里的全部页面。下架后所有人都看不到，作者也不能自己恢复；30 天内管理员可以恢复。私有页面只显示标题，管理员也不能打开。',
-      columns: { title: '标题', author: '作者', state: '状态', updated: '更新' },
+      columns: { title: '标题', author: '作者', state: '状态', size: '占用空间', updated: '更新' },
       tabs: { all: '全部', active: '活跃', public_link: '公开链接', removed: '已删除 / 已下架' },
       searchPlaceholder: '搜索标题、作者或链接…',
       allAuthors: '全部作者',
-      sorts: { updated: '最近更新', title: '按标题' },
+      sorts: { updated: '最近更新', size: '占用空间最大', title: '按标题' },
       selectAll: '全选本页',
       /** @param {string} title */
       selectRow: title => `选择「${title}」`,
@@ -252,7 +252,7 @@ export default {
       label: '单账号 24 小时最大发布次数',
       /** @param {number} defaultLimit */
       help: defaultLimit =>
-        `每个账号在滚动 24 小时内最多可发布的次数（新建页面、发布新版本与恢复历史版本合计，跨所有工作区与 token 合并计数）。留空则使用默认值（${defaultLimit}）；批量迁移文档或高频 Agent 同步时可按需调高（例如 2000–5000），同时保留上限防止脚本死循环。`,
+        `每个账号在滚动 24 小时内最多可发布的次数（新建页面、发布新版本与恢复历史版本合计，跨所有工作区与 token 合并计数）。留空则使用默认值（${defaultLimit}）；批量迁移页面或高频 Agent 同步时可按需调高（例如 2000–5000），同时保留上限防止脚本死循环。`,
     },
   },
 }

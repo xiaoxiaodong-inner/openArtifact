@@ -78,6 +78,17 @@ export default /** @satisfies {import('../messages').Messages['client']} */ ({
     undo: 'Undo',
     undoFailed: message => `Couldn't undo. ${message}`,
     artifactCount: count => plural(count, 'artifact', 'artifacts'),
+    linkCopied: 'Link copied',
+    copyFailed: "Couldn't copy link. Please try again.",
+    renamed: title => `Renamed to “${title}”`,
+    renameFailed: message => `Couldn't rename it. ${message}`,
+    selectedCount: count => `${count} selected`,
+    batchPurgeTitle: count => `Delete ${plural(count, 'artifact', 'artifacts')} forever?`,
+    batchPurgeMessage: 'All versions, comments and shared data of the selected artifacts are deleted now and cannot be restored. Their storage space is freed at once.',
+    batchPurgeConfirm: 'Delete forever',
+    batchRestored: count => `Restored ${plural(count, 'artifact', 'artifacts')}`,
+    batchPurged: count => `Deleted ${plural(count, 'artifact', 'artifacts')} forever`,
+    batchPartial: ({ succeeded, failed }) => `Completed ${succeeded}; ${failed} failed.`,
   },
   login: {
     errors: {
