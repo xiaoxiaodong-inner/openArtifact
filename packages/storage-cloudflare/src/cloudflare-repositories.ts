@@ -1,3 +1,4 @@
+import { CloudflareReviewBatches } from './cloudflare-review-batches.ts'
 import type { Repositories } from '@open-artifact/core'
 import { CloudflareAbuseReports } from './cloudflare-abuse-reports.ts'
 import { CloudflareAccessTokenRepository } from './cloudflare-access-token-repository.ts'
@@ -23,6 +24,7 @@ export function cloudflareRepositories(db: D1Database, files: R2Bucket): Reposit
     directUploads: new CloudflareDirectUploads(db, files),
     artifactAccess: new CloudflareArtifactAccessRepository(db),
     comments: new CloudflareCommentRepository(db),
+    reviews: new CloudflareReviewBatches(db),
     notifications: new CloudflareNotificationRepository(db),
     accessTokens: new CloudflareAccessTokenRepository(db),
     workspaces: new CloudflareWorkspaceRepository(db),

@@ -52,7 +52,7 @@ export interface CommentRepository {
   find(commentId: string): Promise<ArtifactComment | null>
   listForArtifact(artifactId: string): Promise<ArtifactComment[]>
   /** `resolvedBy` null reopens the comment. */
-  setResolved(commentId: string, resolvedBy: string | null): Promise<void>
+  setResolved(commentId: string, resolvedBy: string | null): Promise<boolean>
   /** Removes the comment for good; removing a thread's first comment removes its replies with it. */
   remove(commentId: string): Promise<void>
   /** Every comment of the workspace's unresolved threads, oldest first. */

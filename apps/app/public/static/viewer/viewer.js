@@ -8,6 +8,7 @@ import { CommentPins } from './comment-pins.js'
 import { CommentThreads } from './comment-threads.js'
 import { DataView } from './data-view.js'
 import { LiveUpdates } from './live-updates.js'
+import { ReviewPanel } from './review-panel.js'
 import { ReportDialog } from './report-dialog.js'
 import { ShareDialog } from './share-dialog.js'
 import { ShareXPanel } from './share-x-panel.js'
@@ -56,10 +57,12 @@ const threads = permissions.canReadComments ? new CommentThreads(config.artifact
 const handoff = permissions.canEdit
   ? new AgentHandoff(m.viewerClient.agentPrompt, { artifactId: config.artifactId, title: config.title, version: config.currentVersion, url: `${location.origin}${config.path}`, guideUrl: `${location.origin}/llms.txt` })
   : null
-const list = threads ? new CommentList({ element: drawerElement.querySelector('[data-drawer-view="comments"]'), artifactId: config.artifactId, threads, drawer, stage, canComment: permissions.canComment, byTouch: writesByTouch, handoff }) : null
+const reviews = handoff ? new ReviewPanel({ config, threads, versions, compare, drawer, stage }) : null
+const list = threads ? new CommentList({ element: drawerElement.querySelector('[data-drawer-view="comments"]'), artifactId: config.artifactId, threads, drawer, stage, canComment: permissions.canComment, byTouch: writesByTouch, handoff, reviews }) : null
 const pins = threads ? new CommentPins({ frame, threads, list, isShowingLatest: () => versions?.isShowingLatest ?? true }) : null
 
 if (threads) {
+  versions?.addEventListener('shown', () => list.render())
   threads.addEventListener('change', () => topBar.showOpenCount(threads.openCount))
   countButton.addEventListener('click', () => drawer.toggle('comments'))
   list.addEventListener('select', event => {

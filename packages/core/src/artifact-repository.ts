@@ -1,3 +1,4 @@
+import type { ReviewPublication } from './review-batches.ts'
 import type { GrantRole } from './artifact-access-repository.ts'
 import type { ArtifactRemoval } from './artifact-removal.ts'
 
@@ -30,6 +31,7 @@ export type VersionOrigin = { kind: 'published' } | { kind: 'restored'; restored
  * `note` says in one sentence what changed, null when the publisher gave none.
  */
 export interface Publication {
+  review?: ReviewPublication
   authorId: string
   publishedVia: string | null
   origin: VersionOrigin
@@ -40,7 +42,7 @@ export interface Publication {
 }
 
 /** The first version of an artifact is always published, never restored. */
-export interface NewArtifact extends Omit<Publication, 'origin'> {
+export interface NewArtifact extends Omit<Publication, 'origin' | 'review'> {
   workspaceId: string
   title: string
   /** Already normalized by ArtifactSlug; the repository gives the artifact its short id. */
@@ -115,6 +117,7 @@ export interface ArtifactSearchPage {
 }
 
 export interface ArtifactVersionRecord {
+  reviewCount?: number
   version: number
   authorId: string
   publishedVia: string | null

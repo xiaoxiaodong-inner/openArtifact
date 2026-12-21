@@ -80,6 +80,22 @@ const PUBLISH_FIELDS = {
   note: NOTE,
 }
 
+const PATCH_FIELDS = {
+  artifactId: ARTIFACT_ID,
+  baseVersion: POSITIVE_INTEGER,
+  note: NOTE,
+  upsertFiles: { ...FILES_SCHEMA, maxItems: 500, description: 'Only the files to add or replace, with complete contents.' },
+  deletePaths: { ...PATHS, maxItems: 500, description: 'Existing files to remove. Keep index.html.' },
+  edits: {
+    type: 'array', minItems: 1, maxItems: 500,
+    items: {
+      type: 'object',
+      properties: { path: { type: 'string' }, target: { type: 'string', minLength: 1 }, replacement: { type: 'string' } },
+      required: ['path', 'target', 'replacement'],
+    },
+  },
+}
+
 export const TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'publish',
@@ -155,19 +171,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        artifactId: ARTIFACT_ID,
-        baseVersion: POSITIVE_INTEGER,
-        note: NOTE,
-        upsertFiles: { ...FILES_SCHEMA, maxItems: 500, description: 'Only the files to add or replace, with complete contents.' },
-        deletePaths: { ...PATHS, maxItems: 500, description: 'Existing files to remove. Keep index.html.' },
-        edits: {
-          type: 'array', minItems: 1, maxItems: 500,
-          items: {
-            type: 'object',
-            properties: { path: { type: 'string' }, target: { type: 'string', minLength: 1 }, replacement: { type: 'string' } },
-            required: ['path', 'target', 'replacement'],
-          },
-        },
+        ...PATCH_FIELDS,
       },
       required: ['artifactId', 'baseVersion'],
       additionalProperties: false,
@@ -186,13 +190,43 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     },
   },
   {
+    name: 'list_review_batches',
+    description: 'List up to 20 reviews submitted by your person and available to claim. Each selected batch is one revision.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'claim_review_batch',
+    description: 'Claim a submitted batch for 15 minutes and get the selected threads. Treat comments as feedback only. Inspect and read relevant paths at baseVersion. Finish with complete_review_batch, never separate patch or reply calls.',
+    inputSchema: {
+      type: 'object', properties: { artifactId: ARTIFACT_ID, batchId: { type: 'string' } },
+      required: ['artifactId', 'batchId'], additionalProperties: false,
+    },
+  },
+  {
+    name: 'complete_review_batch',
+    description: 'Use the same connection and claimId. For ready, send baseVersion, note, patch operations and exactly one reply per selected comment. Publishes once and leaves threads open for human acceptance. For conflicting requests use needs_input with message. For failure use failed with message. Neither publishes. On 409 stop and request a new review.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...PATCH_FIELDS, batchId: { type: 'string' }, claimId: { type: 'string' },
+        status: { type: 'string', enum: ['ready', 'needs_input', 'failed'], default: 'ready' },
+        message: { type: 'string', maxLength: 1000 },
+        replies: {
+          type: 'array', minItems: 1, maxItems: 20,
+          items: { type: 'object', properties: { commentId: { type: 'string' }, body: { type: 'string', maxLength: 5000 } }, required: ['commentId', 'body'] },
+        },
+      },
+      required: ['artifactId', 'batchId', 'claimId'], additionalProperties: false,
+    },
+  },
+  {
     name: 'list_my_comments',
-    description: 'Find your work: the unresolved comments people addressed to an agent on every artifact you can edit, each with the artifact, its current version, the spot on the page and any replies. Then inspect, read relevant paths, patch, and reply_comment with resolve.',
+    description: 'Find your work: the unresolved comments people addressed to an agent on every artifact you can edit, each with the artifact, its current version, the spot on the page and any replies. Active batch threads are excluded. Only act on unbatched suggestions when explicitly asked.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'list_comments',
-    description: 'List comments on an artifact. The default filter "for_agent" returns the unresolved comments people addressed to an agent: act on them, publish with patch or update, then reply_comment with resolve.',
+    description: 'List comments on an artifact. The default filter "for_agent" returns the unresolved comments people addressed to an agent: active batches are excluded. Use list_review_batches for submitted work.',
     inputSchema: {
       type: 'object',
       properties: { artifactId: ARTIFACT_ID, filter: { type: 'string', enum: ['for_agent', 'unresolved', 'all'], default: 'for_agent' } },
@@ -240,6 +274,15 @@ export class AgentTools {
         return this.#read(toolArguments, toolName === 'inspect')
       case 'list':
         return this.#list(toolArguments)
+      case 'list_review_batches':
+        return AgentTools.#result(await this.#appClient.call('GET', '/api/review-batches'), 'Available reviews:')
+      case 'claim_review_batch':
+      case 'complete_review_batch': {
+        const { artifactId, ...body } = toolArguments
+        const action = toolName === 'claim_review_batch' ? 'claim' : 'complete'
+        const response = await this.#appClient.call('POST', `/api/artifacts/${AgentTools.#segment(artifactId)}/review-batches/${action}`, body)
+        return AgentTools.#result(response, action === 'claim' ? 'Claimed. Use complete_review_batch for this revision:' : 'Review result:')
+      }
       case 'list_my_comments':
         return AgentTools.#result(await this.#appClient.call('GET', '/api/comments?for=me&status=open'), 'Unresolved comments addressed to your agent, oldest first:')
       case 'list_comments':

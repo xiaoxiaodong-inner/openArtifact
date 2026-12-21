@@ -81,6 +81,7 @@ export class Thread {
  * replying, resolving and the live refresh. Announces each change with a "change" event.
  */
 export class CommentThreads extends EventTarget {
+  review = null
   #comments = []
   #lingering = new Set()
   #writes = 0
@@ -95,9 +96,19 @@ export class CommentThreads extends EventTarget {
   }
 
   async load() {
-    const { comments } = await api(`${this.#commentsPath}?filter=all`)
+    const { comments, review = null } = await api(`${this.#commentsPath}?filter=all`)
+    this.review = review
     this.#comments = comments
     this.#changed()
+  }
+
+  async changeReview(action, body) {
+    this.#writes++
+    const path = this.#commentsPath.replace(/comments$/, 'review-batches')
+    const result = await api(path + action, { method: 'POST', body })
+    this.#writes++
+    await this.load()
+    return result
   }
 
   get all() {
@@ -158,6 +169,10 @@ export class CommentThreads extends EventTarget {
     this.#writes++
     await api(`/api/comments/${encodeURIComponent(commentId)}`, { method: 'DELETE' })
     this.#comments = this.#comments.filter(comment => comment.commentId !== commentId && comment.parentId !== commentId)
+    if (this.review?.commentIds.includes(commentId) || this.#comments.some(comment => comment.inReview)) {
+      await this.load()
+      return
+    }
     this.#changed()
   }
 
@@ -173,12 +188,15 @@ export class CommentThreads extends EventTarget {
     const knownIds = new Set(this.#comments.map(comment => comment.commentId))
     const openBefore = new Set(this.all.filter(thread => thread.isOpen).map(thread => thread.id))
     const arrived = fetched.comments.filter(comment => !knownIds.has(comment.commentId) && comment.author.userId !== this.#viewer?.userId)
-    const changed = CommentThreads.#revisionOf(fetched.comments) !== CommentThreads.#revisionOf(this.#comments)
+    const review = fetched.review ?? null
+    const ready = review?.state === 'ready' && (this.review?.state !== 'ready' || review.batchId !== this.review.batchId)
+    const changed = JSON.stringify(review) !== JSON.stringify(this.review) || CommentThreads.#revisionOf(fetched.comments) !== CommentThreads.#revisionOf(this.#comments)
+    this.review = review
     this.#comments = fetched.comments
     const fixedForMe = this.all.filter(thread => openBefore.has(thread.id) && !thread.isOpen && this.#isAgentFixOfMine(thread, knownIds))
     for (const thread of fixedForMe) this.#linger(thread.id)
     if (changed) this.#changed()
-    return { arrived, fixedForMe }
+    return { arrived, fixedForMe, ready }
   }
 
   #isAgentFixOfMine(thread, knownIds) {
@@ -186,9 +204,9 @@ export class CommentThreads extends EventTarget {
     return thread.forAgent && thread.isWrittenBy(this.#viewer?.userId) && answeredByAgentJustNow
   }
 
-  // Which comments exist and which threads are resolved: all a refresh can change.
+  // Refresh also tracks membership in a review for commenters who cannot edit.
   static #revisionOf(comments) {
-    return comments.map(comment => `${comment.commentId}:${comment.resolved}`).join(',')
+    return comments.map(comment => `${comment.commentId}:${comment.resolved}:${!!comment.inReview}`).join(',')
   }
 
   #linger(threadId) {

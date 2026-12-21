@@ -80,8 +80,23 @@ describe('McpEndpoint', () => {
     const response = await rpc(mcpEndpoint(new FakeApp()), { jsonrpc: '2.0', id: 2, method: 'tools/list' })
     const { result } = (await response.json()) as { result: { tools: { name: string; inputSchema: { type: string } }[] } }
 
-    expect(result.tools.map(tool => tool.name)).toEqual(['publish', 'update', 'prepare_upload', 'finish_upload', 'inspect', 'read', 'patch', 'list', 'list_my_comments', 'list_comments', 'reply_comment', 'get_guide'])
+    expect(result.tools.map(tool => tool.name)).toEqual(['publish', 'update', 'prepare_upload', 'finish_upload', 'inspect', 'read', 'patch', 'list', 'list_review_batches', 'claim_review_batch', 'complete_review_batch', 'list_my_comments', 'list_comments', 'reply_comment', 'get_guide'])
     expect(result.tools.every(tool => tool.inputSchema.type === 'object')).toBe(true)
+  })
+
+  it('claims a review and submits the entire revision in one call', async () => {
+    const fake = new FakeApp(Response.json({ batches: [] }), Response.json({ claimId: 'c' }), Response.json({ version: 3 }))
+    const endpoint = mcpEndpoint(fake)
+    const target = { artifactId: 'https://app.test/a/weekly-abc', batchId: 'b' }
+    const revision = { claimId: 'c', baseVersion: 2, note: 'Revised', edits: [{ path: 'index.html', target: 'a', replacement: 'b' }], replies: [{ commentId: 'x', body: 'Done' }] }
+    await callTool(endpoint, 'list_review_batches', {})
+    await callTool(endpoint, 'claim_review_batch', target)
+    await callTool(endpoint, 'complete_review_batch', { ...target, ...revision })
+    expect(fake.calls).toMatchObject([
+      { method: 'GET', url: 'http://app.test/api/review-batches' },
+      { method: 'POST', url: 'http://app.test/api/artifacts/weekly-abc/review-batches/claim', body: { batchId: 'b' } },
+      { method: 'POST', url: 'http://app.test/api/artifacts/weekly-abc/review-batches/complete', body: { batchId: 'b', ...revision } },
+    ])
   })
 
   it('paginates and strips verbose workspace metadata from list', async () => {
@@ -163,7 +178,7 @@ describe('McpEndpoint', () => {
     const { result } = (await toolList.json()) as { result: { tools: { name: string; inputSchema: { properties: Record<string, unknown> } }[] } }
 
     expect(fakeApp.calls.map(call => (call.body as { note?: string }).note)).toEqual(['按评论补上第 3 节的连线', '第一版'])
-    expect(result.tools.filter(tool => 'note' in tool.inputSchema.properties).map(tool => tool.name)).toEqual(['publish', 'update', 'finish_upload', 'patch'])
+    expect(result.tools.filter(tool => 'note' in tool.inputSchema.properties).map(tool => tool.name)).toEqual(['publish', 'update', 'finish_upload', 'patch', 'complete_review_batch'])
   })
 
   it('offers a slug for the link on publish and update, and passes it to the app', async () => {

@@ -1,3 +1,4 @@
+export type { ReviewBatch, ReviewBatches, ReviewPublication, ReviewClaim } from './review-batches.ts'
 export type { DirectUploads, UploadFormat, UploadOwner, UploadTarget } from './direct-uploads.ts'
 export { ABUSE_REASONS } from './abuse-reports.ts'
 export type { AbuseReason, AbuseReports, NewAbuseReport } from './abuse-reports.ts'

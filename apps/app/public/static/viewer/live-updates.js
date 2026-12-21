@@ -42,6 +42,18 @@ export class LiveUpdates {
     if (document.visibilityState !== 'visible') return
     const [commentChanges] = await Promise.all([this.#threads.refresh(), this.#versions?.refresh()])
     if (commentChanges) this.#list.noteArrived(commentChanges.arrived)
+    if (commentChanges?.ready) {
+      const result = this.#threads.review.resultVersion
+      if (this.#followsLatest && this.#versions?.latest === result && this.#hasNewerVersion()) {
+        this.#announcedVersion = result
+        const changed = await this.#changesOnLatest()
+        this.#frame.wash(changed, { scroll: false })
+      }
+      Xxd.toast(m.viewerClient.review.ready(result), { within: this.#stage, action: {
+        label: m.viewerClient.actions.view, onClick: () => this.#drawer.open('comments', { focusTitle: true }),
+      } })
+      return
+    }
     const fixedForMe = commentChanges?.fixedForMe ?? []
     if (fixedForMe.length > 0) return this.#showAgentFix(fixedForMe)
     this.#offerNewVersion()

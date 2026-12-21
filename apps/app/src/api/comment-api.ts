@@ -3,6 +3,7 @@ import type { OpenedArtifact } from '../access/artifact-gate.ts'
 import { NotificationLink } from '../notifications/notification-link.ts'
 import { HttpError } from '../http-error.ts'
 import type { ApiContext } from './api-context.ts'
+import { reviewConflict } from './review-api.ts'
 import { JsonBody } from './json-body.ts'
 
 const MAX_COMMENT_LENGTH = 5000
@@ -25,11 +26,28 @@ export class CommentApi {
     const identity = await this.#context.identity()
     const openedArtifact = await this.#context.gate.require(artifactId, identity, request, 'canReadComments', 'read the comments on this artifact')
     const filter = CommentApi.#filterOf(request)
-    const allComments = await this.#context.repositories.comments.listForArtifact(artifactId)
+    const [allComments, batch] = await Promise.all([
+      this.#context.repositories.comments.listForArtifact(artifactId),
+      this.#context.repositories.reviews.active(artifactId),
+    ])
+    const pending = new Set(batch?.commentIds)
     const shownComments = CommentApi.#threadsMatching(allComments, filter)
+      .filter(comment => filter !== 'for_agent' || !pending.has(comment.parentId ?? comment.commentId))
     const names = await this.#context.people.namesOf(shownComments.flatMap(comment => [comment.authorId, comment.resolvedBy]))
     const deletable = (comment: ArtifactComment) => identity !== null && CommentApi.#mayRemove(comment, identity.userId, openedArtifact)
-    return Response.json({ comments: shownComments.map(comment => CommentApi.#commentJson(comment, names, deletable(comment))) })
+    return Response.json({
+      comments: shownComments.map(comment => ({
+        ...CommentApi.#commentJson(comment, names, deletable(comment)),
+        ...(openedArtifact.permissions.canComment && pending.has(comment.commentId) ? { inReview: true } : {}),
+      })),
+      ...(batch && filter === 'all' && openedArtifact.permissions.canEdit ? {
+        review: {
+          ...batch,
+          stale: !batch.resultVersion && batch.baseVersion !== openedArtifact.summary.version,
+          reclaimable: batch.state === 'running' && batch.leaseUntil !== null && batch.leaseUntil <= Date.now(),
+        },
+      } : {}),
+    })
   }
 
   /**
@@ -69,6 +87,7 @@ export class CommentApi {
     const threadRoot = await this.#threadRootOf(requestBody.optionalText('parentId', 64), artifactId)
     const resolveRequested = requestBody.boolean('resolve', false)
     if (resolveRequested && threadRoot === null) throw HttpError.badRequest('resolve applies to a reply; pass parentId, or resolve with PATCH /api/comments/{commentId}')
+    if (resolveRequested && threadRoot && (await this.#context.repositories.reviews.active(artifactId))?.commentIds.includes(threadRoot.commentId)) throw reviewConflict()
     const addedComment = await this.#context.repositories.comments.add({
       artifactId,
       parentId: threadRoot?.commentId ?? null,
@@ -78,8 +97,8 @@ export class CommentApi {
       postedVia: identity.agentClient,
       anchor: threadRoot === null ? CommentApi.#anchorOf(requestBody, openedArtifact.summary.version) : null,
     })
-    const resolvesThread = resolveRequested && threadRoot?.resolvedAt === null
-    if (resolvesThread && threadRoot) await this.#context.repositories.comments.setResolved(threadRoot.commentId, identity.userId)
+    const resolvesThread = resolveRequested && threadRoot?.resolvedAt === null &&
+      await this.#context.repositories.comments.setResolved(threadRoot.commentId, identity.userId)
     await this.#context.notifier.notify(identity, openedArtifact.summary, { kind: 'comment_added', comment: addedComment, resolvesThread })
     const names = await this.#context.people.namesOf([identity.userId])
     return Response.json({ comment: CommentApi.#commentJson(addedComment, names, true) }, { status: 201 })
@@ -92,7 +111,7 @@ export class CommentApi {
     const openedArtifact = await this.#context.gate.require(comment.artifactId, identity, request, 'canComment', 'resolve comments on this artifact')
     const requestBody = await JsonBody.of(request)
     const resolved = requestBody.boolean('resolved', true)
-    await this.#context.repositories.comments.setResolved(commentId, resolved ? identity.userId : null)
+    if (!await this.#context.repositories.comments.setResolved(commentId, resolved ? identity.userId : null)) throw reviewConflict()
     const resolvesOpenThread = resolved && comment.parentId === null && comment.resolvedAt === null
     if (resolvesOpenThread) await this.#context.notifier.notify(identity, openedArtifact.summary, { kind: 'thread_resolved', threadRoot: comment })
     return Response.json({ commentId, resolved })

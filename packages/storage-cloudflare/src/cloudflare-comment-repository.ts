@@ -59,14 +59,24 @@ export class CloudflareCommentRepository implements CommentRepository {
     return commentRows.map(CloudflareCommentRepository.#commentOf)
   }
 
-  async setResolved(commentId: string, resolvedBy: string | null): Promise<void> {
+  async setResolved(commentId: string, resolvedBy: string | null): Promise<boolean> {
     const resolvedAt = resolvedBy === null ? null : Date.now()
-    await this.#db.prepare('UPDATE comments SET resolved_at = ?, resolved_by = ? WHERE id = ?').bind(resolvedAt, resolvedBy, commentId).run()
+    const result = await this.#db.prepare(
+      `UPDATE comments SET resolved_at = ?, resolved_by = ? WHERE id = ? AND NOT EXISTS (
+        SELECT 1 FROM review_batches b, json_each(b.comment_ids) j
+        WHERE b.artifact_id = comments.artifact_id AND b.closed_at IS NULL AND j.value = comments.id)`,
+    ).bind(resolvedAt, resolvedBy, commentId).run()
+    return result.meta.changes === 1
   }
 
   // Notifications about these comments go with them, through their foreign key.
   async remove(commentId: string): Promise<void> {
-    await this.#db.prepare('DELETE FROM comments WHERE id = ?1 OR parent_id = ?1').bind(commentId).run()
+    await this.#db.batch([
+      this.#db.prepare(`UPDATE review_batches SET state = 'cancelled', closed_at = ?2, lease_until = NULL
+        WHERE artifact_id = (SELECT artifact_id FROM comments WHERE id = ?1) AND closed_at IS NULL
+          AND ?1 IN (SELECT value FROM json_each(comment_ids))`).bind(commentId, Date.now()),
+      this.#db.prepare('DELETE FROM comments WHERE id = ?1 OR parent_id = ?1').bind(commentId),
+    ])
   }
 
   async listInOpenThreads(workspaceId: string): Promise<ArtifactComment[]> {
@@ -77,6 +87,8 @@ export class CloudflareCommentRepository implements CommentRepository {
          JOIN artifacts ON artifacts.id = comments.artifact_id
          JOIN comments AS thread_root ON thread_root.id = COALESCE(comments.parent_id, comments.id)
          WHERE artifacts.workspace_id = ? AND thread_root.resolved_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM review_batches b, json_each(b.comment_ids) j
+             WHERE b.artifact_id = artifacts.id AND b.closed_at IS NULL AND j.value = thread_root.id)
          ORDER BY comments.created_at, comments.rowid`,
       )
       .bind(workspaceId)

@@ -1,3 +1,4 @@
+import { LIVE_CLAIM, claimArgs } from './cloudflare-review-batches.ts'
 import {
   ArtifactRemoval,
   COVER_IMAGE_PATHS,
@@ -157,11 +158,25 @@ export class CloudflareArtifactRepository implements ArtifactRepository {
     if (stale) return stale
     const nextVersion = baseVersion + 1
     const publishedAt = Date.now()
+    const review = publication.review
+    const guard = review ? ` AND EXISTS (SELECT 1 FROM review_batches b WHERE b.artifact_id = artifacts.id
+      AND b.base_version = artifacts.current_version AND b.requested_by = ? AND ${LIVE_CLAIM})` : ''
     const { batchResults, uploadId } = await this.#writeVersion(artifactId, publication.files, uploadId => [
       this.#db
-        .prepare('UPDATE artifacts SET current_version = ?, current_upload_id = ?, updated_at = ? WHERE id = ? AND current_version = ?')
-        .bind(nextVersion, uploadId, publishedAt, artifactId, baseVersion),
+        .prepare(`UPDATE artifacts SET current_version = ?, current_upload_id = ?, updated_at = ?
+          WHERE id = ? AND current_version = ? AND removed_at IS NULL${guard}`)
+        .bind(nextVersion, uploadId, publishedAt, artifactId, baseVersion, ...(review ? [publication.authorId, ...claimArgs(review)] : [])),
       ...this.#recordVersionStatements(artifactId, nextVersion, uploadId, publication, publishedAt),
+      // Only the winning upload can mark a batch ready or insert its replies.
+      ...(review ? [
+        this.#db.prepare(`UPDATE review_batches SET state = 'ready', result_version = ?, lease_until = NULL
+          WHERE id = ? AND EXISTS (SELECT 1 FROM artifacts WHERE id = ? AND current_upload_id = ?)`)
+          .bind(nextVersion, review.batchId, artifactId, uploadId),
+        ...review.replies.map(reply => this.#db.prepare(
+          `INSERT INTO comments (id, artifact_id, parent_id, author_id, body, for_agent, posted_via, created_at)
+           SELECT ?, ?, ?, ?, ?, 0, ?, ? WHERE EXISTS (SELECT 1 FROM artifacts WHERE id = ? AND current_upload_id = ?)`,
+        ).bind(crypto.randomUUID(), artifactId, reply.commentId, publication.authorId, reply.body, publication.publishedVia, publishedAt, artifactId, uploadId)),
+      ] : []),
     ])
     const versionAdvance = batchResults[0]
     const claimedNextVersion = versionAdvance?.meta.changes === 1
@@ -382,15 +397,19 @@ export class CloudflareArtifactRepository implements ArtifactRepository {
 
   async listVersions(artifactId: string): Promise<ArtifactVersionRecord[]> {
     const { results: versionRows } = await this.#db
-      .prepare(`${VERSION_SELECT} WHERE artifact_id = ? ORDER BY version DESC`)
+      .prepare(`SELECT v.version, v.upload_id, v.author_id, v.published_via, v.origin, v.restored_from, v.note, v.created_at,
+          json_array_length(b.comment_ids) AS review_count
+        FROM artifact_versions v LEFT JOIN review_batches b ON b.artifact_id = v.artifact_id AND b.result_version = v.version
+        WHERE v.artifact_id = ? ORDER BY v.version DESC`)
       .bind(artifactId)
-      .all<VersionRow>()
+      .all<VersionRow & { review_count: number | null }>()
     return versionRows.map(versionRow => ({
       version: versionRow.version,
       authorId: versionRow.author_id,
       publishedVia: versionRow.published_via,
       origin: CloudflareArtifactRepository.#originOf(versionRow),
       note: versionRow.note,
+      ...(versionRow.review_count ? { reviewCount: versionRow.review_count } : {}),
       createdAt: versionRow.created_at,
     }))
   }

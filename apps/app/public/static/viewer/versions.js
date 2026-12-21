@@ -161,7 +161,7 @@ export class VersionHistory extends EventTarget {
     const items = records.map(record => element('button', { type: 'button', className: 'xxd-menu__item viewer-version-menu__item', role: 'menuitemradio', 'aria-checked': String(record.version === this.shown), 'data-value': record.version },
       element('span', { className: 'viewer-version-menu__text' },
         element('span', { className: 'viewer-version-menu__name' }, `v${record.version}`, record.version === this.#latest ? element('span', { className: 'xxd-badge' }, m.viewerClient.versions.latest) : null),
-        element('small', {}, this.#describe(record)),
+        element('small', {}, this.#describe(record), record.reviewCount ? ' · ' + m.viewerClient.review.waiting(record.reviewCount) : null),
         record.note ? element('small', { className: 'viewer-version-menu__note' }, record.note) : null,
       ),
     ))
