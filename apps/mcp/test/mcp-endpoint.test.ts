@@ -86,7 +86,7 @@ describe('McpEndpoint', () => {
 
   it('paginates and strips verbose workspace metadata from list', async () => {
     const artifacts = Array.from({ length: 20 }, (_, i) => ({
-      artifactId: 'b8724013-b2c6-47b1-a64f-7e59c2aab722', title: 'Quarterly report ' + i, version: 2,
+      artifactId: 'b8724013-b2c6-47b1-a64f-7e59c2aab722', title: 'Quarterly report ' + i, version: 2, updatedAt: 1799000000000,
       url: 'https://example.com/a/quarterly-report-k7f3q9x2m4ab', permissions: { canEdit: true, canComment: true }, author: { name: 'Me' },
     }))
     const fakeApp = new FakeApp(Response.json({ artifacts, total: 45, hasMore: true }))
@@ -96,7 +96,7 @@ describe('McpEndpoint', () => {
     const raw = result.content[0]!.text
     expect(new TextEncoder().encode(raw).length).toBeLessThan(5000)
     expect(JSON.parse(raw)).toMatchObject({ total: 45, nextOffset: 40, hasMore: true })
-    expect(JSON.parse(raw).artifacts[0]).toMatchObject({ canEdit: true })
+    expect(JSON.parse(raw).artifacts[0]).toMatchObject({ canEdit: true, updatedAt: 1799000000000 })
     expect(raw).not.toContain('author')
     expect((await callTool(endpoint, 'list', { limit: -1 })).isError).toBe(true)
     expect(fakeApp.calls).toHaveLength(1)

@@ -33,6 +33,7 @@ export function applyPatch(base: ArtifactFile[], body: JsonBody): ArtifactFile[]
 
   const edits = operations(body, 'edits')
   if (!edits.length && !replaced.size) throw HttpError.badRequest('send edits, upsertFiles or deletePaths')
+  const edited = new Map<ArtifactFile, string>()
   for (const value of edits) {
     if (!value || typeof value !== 'object') throw HttpError.badRequest('each edit must be an object')
     const { path: rawPath, target, replacement } = value as Record<string, unknown>
@@ -43,13 +44,14 @@ export function applyPatch(base: ArtifactFile[], body: JsonBody): ArtifactFile[]
     if (typeof target !== 'string' || !target || typeof replacement !== 'string') {
       throw HttpError.badRequest(`${path}: supply a non-empty target and a string replacement`)
     }
-    const text = ArtifactFileJson.editableText(file)
+    const text = edited.get(file) ?? ArtifactFileJson.editableText(file)
     const start = text.indexOf(target)
-    if (start === -1 || text.indexOf(target, start + 1) !== -1) {
-      throw HttpError.badRequest(`${path}: target must match exactly once. Read the file again and include more context.`)
-    }
-    const content = text.slice(0, start) + replacement + text.slice(start + target.length)
-    files.set(path, ArtifactFileJson.fileFrom({ path, content, contentType: file.contentType }))
+    if (start === -1) throw HttpError.badRequest(`${path}: target not found. Read the latest text and check whitespace.`)
+    if (text.indexOf(target, start + 1) !== -1) throw HttpError.badRequest(`${path}: target matched multiple times. Include more context.`)
+    edited.set(file, text.slice(0, start) + replacement + text.slice(start + target.length))
+  }
+  for (const [{ path, contentType }, content] of edited) {
+    files.set(path, ArtifactFileJson.fileFrom({ path, content, contentType }))
   }
   const snapshot = ArtifactFileJson.validate([...files.values()])
   // Repeated small patches must not grow a snapshot beyond what a full read/restore can handle.

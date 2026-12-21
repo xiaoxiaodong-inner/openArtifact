@@ -69,9 +69,14 @@ describe('fast publish', () => {
 
   it('rejects malformed or ambiguous changes atomically and does not accept force', async () => {
     const path = await create()
+    for (const [target, reason] of [['absent', 'target not found'], ['<', 'target matched multiple times']] as const) {
+      const response = await patch(path, { edits: [{ ...edit, target }] })
+      expect(response.status).toBe(400)
+      expect(await response.text()).toContain(reason)
+    }
     for (const change of [
       {}, { baseVersion: undefined, edits: [edit] }, { edits: [edit], force: true },
-      { edits: [edit, edit] }, { edits: [{ ...edit, target: '<' }] }, { edits: [{ ...edit, target: '' }] },
+      { edits: [edit, edit] }, { edits: [{ ...edit, target: '' }] },
       { edits: [{ ...edit, path: 'asset.png' }] }, { deletePaths: ['index.html'] },
       { deletePaths: ['none'] }, { upsertFiles: [{ path: '../a.js', content: 'test' }] },
       { edits: [edit], upsertFiles: [files[0]] }, { deletePaths: ['asset.png'], upsertFiles: [files[1]] },

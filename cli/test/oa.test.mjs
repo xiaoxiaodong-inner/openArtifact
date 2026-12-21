@@ -25,7 +25,10 @@ async function fixture(t) {
     const body = JSON.parse(raw)
     calls.push({ path: request.url, method: request.method, headers: request.headers, body })
     response.setHeader('Server-Timing', 'write;dur=1')
-    if (body.baseVersion === 1) {
+    if (body.title === 'Proxy error') {
+      response.statusCode = 502
+      response.end('<html>Bad Gateway</html>' + 'x'.repeat(500))
+    } else if (body.baseVersion === 1) {
       response.statusCode = 409
       response.end(JSON.stringify({ currentVersion: 3, latestFiles: ['unneeded'] }))
     } else {
@@ -76,4 +79,33 @@ test('reports the new version on conflict without printing files or retrying', a
     return true
   })
   assert.equal(calls.length, 1)
+})
+
+test('accepts the published URL and percent-encoded viewer paths without changing the API origin', async t => {
+  const { calls, oa } = await fixture(t)
+  const published = await oa('publish', '.', '--title', 'Report')
+  const update = id => oa('update', '.', '--id', id, '--base-version', '4')
+  await update(published.stdout)
+  await update('https://example.org/a/%E6%8A%A5%E8%A1%A8-abc/full?v=2#page')
+  assert.equal(calls[1].path, '/api/artifacts/report')
+  assert.equal(calls[2].path, '/api/artifacts/%E6%8A%A5%E8%A1%A8-abc')
+  await assert.rejects(update('https://example.org/a/%2e%2e'), /--id/)
+  assert.equal(calls.length, 3)
+})
+
+test('shows the HTTP status, bounded gateway error and timing for non-JSON responses', async t => {
+  const { oa } = await fixture(t)
+  await assert.rejects(oa('publish', '.', '--title', 'Proxy error', '--timing'), error => {
+    assert.equal(JSON.parse(error.stderr.split('\n')[0]).serverTiming, 'write;dur=1')
+    assert.match(error.stderr, /HTTP 502 .*Bad Gateway/)
+    assert.ok(error.stderr.length < 400)
+    return true
+  })
+})
+
+test('encodes UTF-8-compatible NUL bytes as base64', async t => {
+  const { dir, oa, calls } = await fixture(t)
+  await writeFile(join(dir, 'zeros.bin'), Buffer.alloc(30))
+  await oa('publish', '.', '--title', 'Binary')
+  assert.deepEqual(calls[0].body.files.at(-1), { path: 'zeros.bin', encoding: 'base64', content: 'A'.repeat(40) })
 })

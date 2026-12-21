@@ -243,11 +243,11 @@ export class AgentTools {
     const response = await this.#appClient.call('GET', `/api/artifacts?${query}`)
     if (response.status !== 200) return AgentTools.#result(response, '')
     const { artifacts, total, hasMore } = response.body as {
-      artifacts: { artifactId: string; title: string; version: number; url: string; permissions: { canEdit: boolean } }[]
+      artifacts: { artifactId: string; title: string; version: number; url: string; updatedAt: number; permissions: { canEdit: boolean } }[]
       total: number
       hasMore: boolean
     }
-    const items = artifacts.map(({ artifactId, title, version, url, permissions }) => ({ artifactId, title, version, url, canEdit: permissions.canEdit }))
+    const items = artifacts.map(({ artifactId, title, version, url, updatedAt, permissions }) => ({ artifactId, title, version, url, updatedAt, canEdit: permissions.canEdit }))
     return AgentTools.#text(JSON.stringify({ artifacts: items, total, hasMore, nextOffset: hasMore ? offset + limit : null }))
   }
 
