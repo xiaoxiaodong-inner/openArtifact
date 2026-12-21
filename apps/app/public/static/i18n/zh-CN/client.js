@@ -167,6 +167,24 @@ export default {
       open: '打开',
     },
     profile: { saved: '已保存' },
+    workspace: { saved: '已保存工作区名称' },
+    content: {
+      /** @param {number} count */
+      selectedCount: count => `已选 ${count} 项`,
+      /** @param {number} count */
+      batchRemoveTitle: count => `下架选中的 ${count} 个页面？`,
+      batchRemoveMessage: '下架后所有人都看不到这些页面，作者也不能自己恢复；30 天内管理员可以恢复。',
+      batchRemoveConfirm: '批量下架',
+      /** @param {number} count */
+      batchRemoved: count => `已下架 ${count} 个页面`,
+      /** @param {number} count */
+      batchRestored: count => `已恢复 ${count} 个页面`,
+      /** @param {{ succeeded: number, failed: number }} p */
+      batchPartial: ({ succeeded, failed }) => `已完成 ${succeeded} 项，${failed} 项失败`,
+      removedBadge: '已下架',
+      deletedBadge: '已删除',
+      activeBadge: '已恢复',
+    },
     lifecycle: {
       /** @param {string} name */
       leaveTitle: name => `离开「${name}」？`,

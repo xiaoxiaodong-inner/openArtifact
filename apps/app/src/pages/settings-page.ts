@@ -11,7 +11,31 @@ import { People } from '../people.ts'
 import { ArtifactLabels } from './artifact-labels.ts'
 import { html, SafeHtml } from './html.ts'
 import { PageShell } from './page-shell.ts'
-import { SETTINGS_SECTION_ICONS, THEME_CHOICES, type SettingsSection, type ThemeChoice } from './settings-sections.ts'
+import { SETTINGS_SECTION_ICONS, THEME_CHOICES, WIDE_SETTINGS_SECTIONS, type SettingsSection, type ThemeChoice } from './settings-sections.ts'
+
+export const CONTENT_STATUSES = ['all', 'active', 'public_link', 'removed'] as const
+export type ContentStatus = (typeof CONTENT_STATUSES)[number]
+export const CONTENT_SORTS = ['updated', 'title'] as const
+export type ContentSort = (typeof CONTENT_SORTS)[number]
+export const CONTENT_PAGE_SIZE = 30
+
+export interface ContentQuery {
+  status: ContentStatus
+  search: string
+  author: string | null
+  sort: ContentSort
+  page: number
+}
+
+export const AUDIT_CATEGORIES = ['all', 'artifact', 'member', 'workspace'] as const
+export type AuditCategory = (typeof AUDIT_CATEGORIES)[number]
+export const AUDIT_PAGE_SIZE = 50
+
+export interface AuditQuery {
+  category: AuditCategory
+  search: string
+  page: number
+}
 
 
 /** What only an admin sees: every artifact of the workspace as metadata, and the latest audit events. */
@@ -40,6 +64,10 @@ export interface SettingsModel {
   administration: WorkspaceAdministration | null
   /** Shown on the workspace section only; null elsewhere. */
   usage: SettingsUsage | null
+  /** Count of live public links in this workspace, for the public-links confirmation dialog. */
+  livePublicLinkCount?: number
+  contentQuery?: ContentQuery | null
+  auditQuery?: AuditQuery | null
   isInstanceAdmin?: boolean
   deployment?: DeploymentSettingsModel | null
   now: number
@@ -51,20 +79,22 @@ export type SettingsUsage = WorkspaceUsage & { sharedDataBytes: number }
 
 export class SettingsPage {
   static render(model: SettingsModel): Response {
+    const flowClass = WIDE_SETTINGS_SECTIONS.has(model.section) ? 'settings-flow settings-flow--wide' : 'settings-flow settings-flow--form'
     const body = html`
 ${PageShell.topBar(model.m, model.identity, html`<span class="xxd-text app-topbar__context" data-variant="secondary">${model.m.settings.topBarContext}</span>`)}
-${PageShell.withSidebar(SettingsPage.#sidebar(model), html`<div class="xxd-read settings-flow">${SettingsPage.#section(model)}</div>`)}
+${PageShell.withSidebar(SettingsPage.#sidebar(model), html`<div class="${flowClass}">${SettingsPage.#section(model)}</div>`)}
 ${PageShell.jsonData('settings-config', { userId: model.identity.userId, accessTokens: model.accessTokens })}`
     return PageShell.render({ m: model.m, title: `${model.m.settings.sections[model.section]} · Open Artifact`, body, scripts: ['common.js', 'settings.js'] })
   }
 
   static #sidebar(model: SettingsModel): SafeHtml {
+    const isWorkspaceAdmin = model.identity.membership.role === 'admin'
     const sectionLink = (section: SettingsSection) =>
       html`<a class="xxd-sidebar__item" href="/settings/${section}" ${model.section === section ? html`aria-current="page"` : ''}>${PageShell.icon(SETTINGS_SECTION_ICONS[section], 18)}<span>${model.m.settings.sections[section]}</span></a>`
     return html`<nav class="xxd-sidebar app-sidebar" aria-label="${model.m.settings.sidebar.label}"><div class="xxd-sidebar__body">
   <a class="xxd-sidebar__item settings-back" href="/">${PageShell.icon('ArrowLeft', 18)}<span>${model.m.settings.sidebar.back}</span></a>
   <div class="xxd-sidebar__group"><div class="xxd-sidebar__label">${model.m.settings.sidebar.personal}</div>${sectionLink('profile')}${sectionLink('agents')}</div>
-  <div class="xxd-sidebar__group"><div class="xxd-sidebar__label">${model.identity.membership.workspace.name}</div>${sectionLink('members')}${sectionLink('workspace')}</div>
+  <div class="xxd-sidebar__group"><div class="xxd-sidebar__label" data-workspace-name>${model.identity.membership.workspace.name}</div>${sectionLink('members')}${sectionLink('workspace')}${isWorkspaceAdmin ? html`${sectionLink('content')}${sectionLink('audit')}` : ''}</div>
   ${model.isInstanceAdmin ? html`<div class="xxd-sidebar__group"><div class="xxd-sidebar__label">${model.m.settings.sidebar.instance}</div>${sectionLink('deployment')}</div>` : ''}
 </div></nav>`
   }
@@ -79,6 +109,10 @@ ${PageShell.jsonData('settings-config', { userId: model.identity.userId, accessT
         return SettingsPage.#membersSection(model)
       case 'workspace':
         return SettingsPage.#workspaceSection(model)
+      case 'content':
+        return SettingsPage.#contentPageSection(model)
+      case 'audit':
+        return SettingsPage.#auditPageSection(model)
       case 'deployment':
         return SettingsPage.#deploymentSection(model)
     }
@@ -204,27 +238,26 @@ ${isAdmin ? SettingsPage.#inviteSection(m) : ''}
   }
 
   static #workspaceSection(model: SettingsModel): SafeHtml {
-    const { identity, administration, m } = model
+    const { identity, m } = model
+    const isAdmin = identity.membership.role === 'admin'
     const { publicLinks } = m.settings.workspace
     return html`${SettingsPage.#pageHeader(m.settings.sections.workspace)}
-${administration ? SettingsPage.#workspaceNameForm(m, identity) : ''}
+${isAdmin ? SettingsPage.#workspaceNameForm(m, identity) : ''}
 <section class="xxd-group" aria-labelledby="public-links-title">
   <h2 class="xxd-group__title" id="public-links-title">${publicLinks.title}</h2>
   <div class="xxd-group__body">
     <div class="xxd-row">
       <div class="xxd-row__text"><span class="xxd-row__title" id="public-links-label">${publicLinks.label}</span><span class="xxd-row__desc" id="public-links-help">${publicLinks.help}</span></div>
-      <div class="xxd-row__control">${administration ? SettingsPage.#publicLinksSwitch(identity, administration) : SettingsPage.#publicLinksState(m, identity)}</div>
+      <div class="xxd-row__control">${isAdmin ? SettingsPage.#publicLinksSwitch(identity, model.livePublicLinkCount ?? 0) : SettingsPage.#publicLinksState(m, identity)}</div>
     </div>
   </div>
 </section>
-${model.usage ? SettingsPage.#usageSection(m, model.usage, identity, Boolean(model.isInstanceAdmin)) : ''}
-${administration ? SettingsPage.#contentSection(model.m, administration, identity, model.now) : ''}
-${administration ? SettingsPage.#auditSection(model.m, administration, model.now) : ''}
+${model.usage ? SettingsPage.#usageSection(m, model.usage, identity, isAdmin, Boolean(model.isInstanceAdmin)) : ''}
 ${SettingsPage.#lifecycleSection(m, identity)}`
   }
 
-  static #usageSection(m: Messages, usage: SettingsUsage, identity: Identity, isInstanceAdmin: boolean): SafeHtml {
-    const { usage: words } = m.settings.workspace
+  static #usageSection(m: Messages, usage: SettingsUsage, identity: Identity, isAdmin: boolean, isInstanceAdmin: boolean): SafeHtml {
+    const { usage: words, content } = m.settings.workspace
     const workspace = identity.membership.workspace
     const limits = workspaceLimitsOf(workspace)
     const maxGb = SettingsPage.#roundLimit(limits.fileBytes / 1024 ** 3)
@@ -245,6 +278,7 @@ ${SettingsPage.#lifecycleSection(m, identity)}`
       ${meter('files', words.files, words.filesSize({ usedMb: SettingsPage.#shownMegabytes(usage.fileBytes), maxGb }), usage.fileBytes, limits.fileBytes)}
       ${meter('shared-data', words.sharedData, words.sharedDataSize({ usedMb: SettingsPage.#shownMegabytes(usage.sharedDataBytes), maxMb: maxSharedDataMb }), usage.sharedDataBytes, limits.sharedDataBytes)}
       <span class="xxd-row__desc">${words.help({ maxArtifacts: limits.activeArtifacts, maxGb, maxSharedDataMb })}</span>
+      ${isAdmin ? html`<p class="usage-manage-link"><a class="xxd-link" href="/settings/content">${content.manageLink}${PageShell.icon('ArrowRight', 14)}</a></p>` : ''}
     </div></div>
     ${isInstanceAdmin ? SettingsPage.#quotaFormRow(m, workspace.quotas) : ''}
   </div>
@@ -332,9 +366,8 @@ ${SettingsPage.#lifecycleSection(m, identity)}`
   }
 
   // Turning public links off ends every live one at once, so the switch carries how many that is for the confirmation.
-  static #publicLinksSwitch(identity: Identity, administration: WorkspaceAdministration): SafeHtml {
-    const livePublicLinks = administration.artifacts.filter(({ summary }) => summary.sharing.visibility === 'public_link' && summary.removal === null)
-    return html`<input type="checkbox" role="switch" class="xxd-switch" id="public-links-enabled" aria-labelledby="public-links-label" aria-describedby="public-links-help" data-public-link-count="${livePublicLinks.length}" ${identity.membership.workspace.publicLinksEnabled ? new SafeHtml('checked') : ''}>`
+  static #publicLinksSwitch(identity: Identity, livePublicLinkCount: number): SafeHtml {
+    return html`<input type="checkbox" role="switch" class="xxd-switch" id="public-links-enabled" aria-labelledby="public-links-label" aria-describedby="public-links-help" data-public-link-count="${livePublicLinkCount}" ${identity.membership.workspace.publicLinksEnabled ? new SafeHtml('checked') : ''}>`
   }
 
   // A disabled switch reads as "off", so a member sees the setting as words.
@@ -342,30 +375,148 @@ ${SettingsPage.#lifecycleSection(m, identity)}`
     return html`<span class="xxd-text" data-variant="secondary">${m.settings.workspace.publicLinks.state(identity.membership.workspace.publicLinksEnabled)}</span>`
   }
 
-  // Metadata only: a private artifact shows its title but no link, since an admin may not open it.
-  static #contentSection(m: Messages, administration: WorkspaceAdministration, identity: Identity, now: number): SafeHtml {
+  static #contentPath(query: ContentQuery): string {
+    const params = new URLSearchParams()
+    if (query.status !== 'all') params.set('status', query.status)
+    if (query.search.trim() !== '') params.set('q', query.search.trim())
+    if (query.author !== null) params.set('author', query.author)
+    if (query.sort !== 'updated') params.set('sort', query.sort)
+    if (query.page > 1) params.set('page', String(query.page))
+    const qs = params.toString()
+    return qs === '' ? '/settings/content' : `/settings/content?${qs}`
+  }
+
+  static #matchesContentStatus(openedArtifact: OpenedArtifact, status: ContentStatus): boolean {
+    const { summary } = openedArtifact
+    switch (status) {
+      case 'all':
+        return true
+      case 'active':
+        return summary.removal === null
+      case 'public_link':
+        return summary.removal === null && summary.sharing.visibility === 'public_link'
+      case 'removed':
+        return summary.removal !== null
+    }
+  }
+
+  // Dedicated wide content governance workbench with status tabs, search, author filter, batch actions and pagination.
+  static #contentPageSection(model: SettingsModel): SafeHtml {
+    const { m, administration, identity, now } = model
+    if (!administration) return html``
     const { content } = m.settings.workspace
+    const query: ContentQuery = model.contentQuery ?? { status: 'all', search: '', author: null, sort: 'updated', page: 1 }
+    const allArtifacts = administration.artifacts
+    const statusCounts: Record<ContentStatus, number> = {
+      all: allArtifacts.length,
+      active: allArtifacts.filter(artifact => SettingsPage.#matchesContentStatus(artifact, 'active')).length,
+      public_link: allArtifacts.filter(artifact => SettingsPage.#matchesContentStatus(artifact, 'public_link')).length,
+      removed: allArtifacts.filter(artifact => SettingsPage.#matchesContentStatus(artifact, 'removed')).length,
+    }
+    const statusScoped = allArtifacts.filter(artifact => SettingsPage.#matchesContentStatus(artifact, query.status))
+    const authorCountMap = new Map<string, number>()
+    for (const { summary } of statusScoped) authorCountMap.set(summary.authorId, (authorCountMap.get(summary.authorId) ?? 0) + 1)
+    const authorOptions = [...authorCountMap]
+      .map(([authorId, count]) => ({ authorId, name: administration.names.get(authorId) ?? authorId, count }))
+      .sort((left, right) => right.count - left.count || left.name.localeCompare(right.name, m.meta.lang))
+
+    const searchText = query.search.trim().toLowerCase()
+    const filtered = statusScoped.filter(({ summary }) => {
+      const matchesAuthor = query.author === null || summary.authorId === query.author
+      const authorName = administration.names.get(summary.authorId) ?? ''
+      const matchesSearch =
+        searchText === '' ||
+        summary.title.toLowerCase().includes(searchText) ||
+        authorName.toLowerCase().includes(searchText) ||
+        summary.slug.toLowerCase().includes(searchText)
+      return matchesAuthor && matchesSearch
+    })
+    const ordered =
+      query.sort === 'title' ? [...filtered].sort((left, right) => left.summary.title.localeCompare(right.summary.title, m.meta.lang)) : filtered
+    const total = ordered.length
+    const totalPages = Math.max(1, Math.ceil(total / CONTENT_PAGE_SIZE))
+    const currentPage = Math.min(Math.max(1, query.page), totalPages)
+    const start = (currentPage - 1) * CONTENT_PAGE_SIZE
+    const pageRows = ordered.slice(start, start + CONTENT_PAGE_SIZE)
+
+    const pathWith = (change: Partial<ContentQuery>) => SettingsPage.#contentPath({ ...query, page: 1, ...change })
+    const statusTab = (status: ContentStatus) => html`<a class="settings-status-tab" href="${pathWith({ status, author: null })}" ${query.status === status ? html`aria-current="page"` : ''}><span>${content.tabs[status]}</span><span class="settings-status-tab__count">${String(statusCounts[status])}</span></a>`
+
     const row = (openedArtifact: OpenedArtifact) => {
       const { summary, permissions } = openedArtifact
-      const titleCell = permissions.canView ? html`<a class="xxd-link" href="${ArtifactPath.of(summary)}">${summary.title}</a>` : summary.title
-      return html`<tr>
-    <td>${titleCell}</td>
-    <td><span class="xxd-text" data-variant="secondary">${administration.names.get(summary.authorId)}</span></td>
-    <td>${SettingsPage.#contentState(m, summary, administration.names, now)}</td>
+      const authorName = administration.names.get(summary.authorId) ?? ''
+      const titleCell = permissions.canView
+        ? html`<a class="xxd-link content-table__title" href="${ArtifactPath.of(summary)}">${summary.title}</a>`
+        : html`<span class="content-table__title content-table__title--private">${PageShell.icon('Lock', 14)}${summary.title}</span>`
+      const metaParts = [summary.version > 1 ? `v${summary.version}` : null, summary.publishedVia, summary.slug].filter(Boolean).join(' · ')
+      const isRemoved = summary.removal !== null
+      const canAct = permissions.canRestore || permissions.canRemove
+      return html`<tr data-content-row="${summary.artifactId}" data-state="${isRemoved ? 'removed' : 'active'}">
+    <td class="content-table__check">${canAct ? html`<input type="checkbox" class="xxd-check" data-content-select="${summary.artifactId}" data-title="${summary.title}" data-row-state="${isRemoved ? 'removed' : 'active'}" aria-label="${content.selectRow(summary.title)}">` : ''}</td>
+    <td><div class="content-table__name">${titleCell}${metaParts ? html`<span class="xxd-text content-table__sub" data-variant="caption">${metaParts}</span>` : ''}</div></td>
+    <td><span class="xxd-cluster content-table__author">${PageShell.avatar(authorName, { size: 'sm' })}<span class="xxd-text" data-variant="secondary">${authorName}</span></span></td>
+    <td data-content-state-cell>${SettingsPage.#contentState(m, summary, administration.names, now)}</td>
     <td><span class="xxd-text" data-variant="secondary">${PageShell.relativeTime(m, summary.updatedAt, now)}</span></td>
-    <td class="xxd-table__actions">${SettingsPage.#contentAction(m, openedArtifact, identity)}</td>
+    <td class="xxd-table__actions" data-content-action-cell>${SettingsPage.#contentAction(m, openedArtifact, identity)}</td>
   </tr>`
     }
-    return html`<section class="xxd-stack" aria-labelledby="content-title">
-  <div class="xxd-text-pair">
-    <h2 class="xxd-text" data-variant="heading3" id="content-title">${content.title}</h2>
-    <p class="xxd-text" data-variant="secondary">${content.description}</p>
-  </div>
-  <div class="xxd-table-wrap"><table class="xxd-table content-table stack-table">
-    <thead><tr><th>${content.columns.title}</th><th>${content.columns.author}</th><th>${content.columns.state}</th><th>${content.columns.updated}</th><th class="xxd-table__actions"><span class="xxd-sr-only">${m.settings.actions}</span></th></tr></thead>
-    <tbody>${administration.artifacts.map(row)}</tbody>
-  </table></div>
+
+    const hasFilters = query.status !== 'all' || query.search.trim() !== '' || query.author !== null
+    const pagination =
+      totalPages > 1
+        ? html`<nav class="settings-pagination" aria-label="${content.title}">
+    <span class="xxd-text" data-variant="secondary">${content.pagination({ page: currentPage, totalPages, total })}</span>
+    <div class="xxd-cluster">
+      ${currentPage > 1 ? html`<a class="xxd-btn" data-size="sm" href="${SettingsPage.#contentPath({ ...query, page: currentPage - 1 })}">${PageShell.icon('ChevronLeft', 14)}${content.prevPage}</a>` : html`<button type="button" class="xxd-btn" data-size="sm" disabled>${PageShell.icon('ChevronLeft', 14)}${content.prevPage}</button>`}
+      ${currentPage < totalPages ? html`<a class="xxd-btn" data-size="sm" href="${SettingsPage.#contentPath({ ...query, page: currentPage + 1 })}">${content.nextPage}${PageShell.icon('ChevronRight', 14)}</a>` : html`<button type="button" class="xxd-btn" data-size="sm" disabled>${content.nextPage}${PageShell.icon('ChevronRight', 14)}</button>`}
+    </div>
+  </nav>`
+        : total > 0
+          ? html`<p class="xxd-text settings-pagination__summary" data-variant="secondary">${content.pagination({ page: currentPage, totalPages, total })}</p>`
+          : ''
+
+    return html`${SettingsPage.#pageHeader(content.title, content.description)}
+<div class="settings-status-tabs" role="navigation" aria-label="${content.title}">${CONTENT_STATUSES.map(statusTab)}</div>
+<div class="settings-toolbar">
+  <form class="settings-toolbar__search" action="/settings/content" method="get">
+    ${query.status !== 'all' ? html`<input type="hidden" name="status" value="${query.status}">` : ''}
+    ${query.author !== null ? html`<input type="hidden" name="author" value="${query.author}">` : ''}
+    ${query.sort !== 'updated' ? html`<input type="hidden" name="sort" value="${query.sort}">` : ''}
+    ${PageShell.icon('Search', 14)}
+    <input class="settings-toolbar__input" type="search" name="q" value="${query.search}" placeholder="${content.searchPlaceholder}" aria-label="${content.searchPlaceholder}">
+    ${query.search.trim() !== '' ? html`<a class="settings-toolbar__clear" href="${pathWith({ search: '' })}" aria-label="${content.clearFilters}">${PageShell.icon('X', 14)}</a>` : ''}
+  </form>
+  ${
+    authorOptions.length > 1 || query.author !== null
+      ? html`<label class="xxd-select" data-size="sm"><span class="xxd-sr-only">${content.columns.author}</span><select data-settings-navigate>
+    <option value="${pathWith({ author: null })}" ${query.author === null ? new SafeHtml('selected') : ''}>${content.allAuthors}</option>
+    ${authorOptions.map(item => html`<option value="${pathWith({ author: item.authorId })}" ${query.author === item.authorId ? new SafeHtml('selected') : ''}>${item.name} (${item.count})</option>`)}
+  </select></label>`
+      : ''
+  }
+  <span class="settings-toolbar__spacer"></span>
+  <label class="xxd-select" data-size="sm" data-variant="bare"><span class="xxd-sr-only">${content.sorts.updated}</span><select data-settings-navigate>
+    ${CONTENT_SORTS.map(sortBy => html`<option value="${pathWith({ sort: sortBy })}" ${query.sort === sortBy ? new SafeHtml('selected') : ''}>${content.sorts[sortBy]}</option>`)}
+  </select></label>
+</div>
+<div class="settings-batch-bar" id="content-batch-bar" hidden>
+  <span class="settings-batch-bar__count" data-batch-count></span>
+  <button type="button" class="xxd-btn" data-variant="danger-outline" data-size="xs" data-batch-remove hidden>${content.batchRemove}</button>
+  <button type="button" class="xxd-btn" data-size="xs" data-batch-restore hidden>${content.batchRestore}</button>
+  <button type="button" class="xxd-btn" data-variant="ghost" data-size="xs" data-batch-clear>${content.clearSelection}</button>
+</div>
+${
+  pageRows.length > 0
+    ? html`<div class="xxd-table-wrap"><table class="xxd-table content-table stack-table" id="content-table">
+  <thead><tr><th class="content-table__check"><input type="checkbox" class="xxd-check" id="content-select-all" aria-label="${content.selectAll}"></th><th>${content.columns.title}</th><th>${content.columns.author}</th><th>${content.columns.state}</th><th>${content.columns.updated}</th><th class="xxd-table__actions"><span class="xxd-sr-only">${m.settings.actions}</span></th></tr></thead>
+  <tbody>${pageRows.map(row)}</tbody>
+</table></div>${pagination}`
+    : html`<section class="xxd-empty">
+  ${PageShell.icon('SearchX', 24)}
+  <h2 class="xxd-empty__title">${content.empty}</h2>
+  ${hasFilters ? html`<div class="xxd-empty__actions"><a class="xxd-btn" href="/settings/content">${content.clearFilters}</a></div>` : ''}
 </section>`
+}`
   }
 
   static #contentState(m: Messages, summary: OpenedArtifact['summary'], names: Map<string, string>, now: number): SafeHtml {
@@ -385,20 +536,77 @@ ${SettingsPage.#lifecycleSection(m, identity)}`
     return html`<button type="button" class="xxd-btn" data-variant="danger-outline" data-size="xs" data-remove-artifact="${summary.artifactId}" data-title="${summary.title}" ${takesDown ? new SafeHtml('data-takes-down') : ''}>${ArtifactLabels.removal(m, takesDown)}</button>`
   }
 
-  static #auditSection(m: Messages, administration: WorkspaceAdministration, now: number): SafeHtml {
+  static #auditCategoryOf(action: AuditEvent['action']): Exclude<AuditCategory, 'all'> {
+    if (action.startsWith('artifact.')) return 'artifact'
+    if (action.startsWith('workspace.')) return 'workspace'
+    return 'member'
+  }
+
+  static #auditPath(query: AuditQuery): string {
+    const params = new URLSearchParams()
+    if (query.category !== 'all') params.set('category', query.category)
+    if (query.search.trim() !== '') params.set('q', query.search.trim())
+    if (query.page > 1) params.set('page', String(query.page))
+    const qs = params.toString()
+    return qs === '' ? '/settings/audit' : `/settings/audit?${qs}`
+  }
+
+  static #auditPageSection(model: SettingsModel): SafeHtml {
+    const { m, administration, now } = model
+    if (!administration) return html``
     const { auditEvents, names } = administration
-    const { audit } = m.settings.workspace
-    const eventItem = (auditEvent: AuditEvent) => html`<li class="xxd-list__item"><span class="xxd-list__main">
-    <span class="xxd-list__title">${SettingsPage.#auditSentence(m, auditEvent, names)}</span>
-    <span class="xxd-list__meta">${PageShell.relativeTime(m, auditEvent.createdAt, now)}</span>
+    const { audit, content } = m.settings.workspace
+    const query: AuditQuery = model.auditQuery ?? { category: 'all', search: '', page: 1 }
+    const categoryCounts: Record<AuditCategory, number> = {
+      all: auditEvents.length,
+      artifact: auditEvents.filter(event => SettingsPage.#auditCategoryOf(event.action) === 'artifact').length,
+      member: auditEvents.filter(event => SettingsPage.#auditCategoryOf(event.action) === 'member').length,
+      workspace: auditEvents.filter(event => SettingsPage.#auditCategoryOf(event.action) === 'workspace').length,
+    }
+    const searchText = query.search.trim().toLowerCase()
+    const filtered = auditEvents
+      .map(event => ({ event, sentence: SettingsPage.#auditSentence(m, event, names) }))
+      .filter(({ event, sentence }) => {
+        const matchesCategory = query.category === 'all' || SettingsPage.#auditCategoryOf(event.action) === query.category
+        const matchesSearch = searchText === '' || sentence.toLowerCase().includes(searchText)
+        return matchesCategory && matchesSearch
+      })
+    const total = filtered.length
+    const totalPages = Math.max(1, Math.ceil(total / AUDIT_PAGE_SIZE))
+    const currentPage = Math.min(Math.max(1, query.page), totalPages)
+    const start = (currentPage - 1) * AUDIT_PAGE_SIZE
+    const pageEvents = filtered.slice(start, start + AUDIT_PAGE_SIZE)
+    const pathWith = (change: Partial<AuditQuery>) => SettingsPage.#auditPath({ ...query, page: 1, ...change })
+    const tab = (category: AuditCategory) => html`<a class="settings-status-tab" href="${pathWith({ category })}" ${query.category === category ? html`aria-current="page"` : ''}><span>${audit.tabs[category]}</span><span class="settings-status-tab__count">${String(categoryCounts[category])}</span></a>`
+    const eventItem = ({ event, sentence }: { event: AuditEvent; sentence: string }) => html`<li class="xxd-list__item"><span class="xxd-list__main">
+    <span class="xxd-list__title">${sentence}</span>
+    <span class="xxd-list__meta">${PageShell.relativeTime(m, event.createdAt, now)}</span>
   </span></li>`
-    return html`<section class="xxd-stack" aria-labelledby="audit-title">
-  <div class="xxd-text-pair">
-    <h2 class="xxd-text" data-variant="heading3" id="audit-title">${audit.title}</h2>
-    <p class="xxd-text" data-variant="secondary">${audit.description(auditEvents.length)}</p>
-  </div>
-  ${auditEvents.length > 0 ? html`<ul class="xxd-list">${auditEvents.map(eventItem)}</ul>` : html`<p class="xxd-text" data-variant="secondary">${audit.empty}</p>`}
-</section>`
+    const pagination =
+      totalPages > 1
+        ? html`<nav class="settings-pagination" aria-label="${audit.title}">
+    <span class="xxd-text" data-variant="secondary">${audit.pagination({ page: currentPage, totalPages, total })}</span>
+    <div class="xxd-cluster">
+      ${currentPage > 1 ? html`<a class="xxd-btn" data-size="sm" href="${SettingsPage.#auditPath({ ...query, page: currentPage - 1 })}">${PageShell.icon('ChevronLeft', 14)}${content.prevPage}</a>` : html`<button type="button" class="xxd-btn" data-size="sm" disabled>${PageShell.icon('ChevronLeft', 14)}${content.prevPage}</button>`}
+      ${currentPage < totalPages ? html`<a class="xxd-btn" data-size="sm" href="${SettingsPage.#auditPath({ ...query, page: currentPage + 1 })}">${content.nextPage}${PageShell.icon('ChevronRight', 14)}</a>` : html`<button type="button" class="xxd-btn" data-size="sm" disabled>${content.nextPage}${PageShell.icon('ChevronRight', 14)}</button>`}
+    </div>
+  </nav>`
+        : ''
+    return html`${SettingsPage.#pageHeader(audit.title, audit.description(auditEvents.length))}
+${
+  auditEvents.length > 0
+    ? html`<div class="settings-status-tabs" role="navigation" aria-label="${audit.title}">${AUDIT_CATEGORIES.map(tab)}</div>
+<div class="settings-toolbar">
+  <form class="settings-toolbar__search" action="/settings/audit" method="get">
+    ${query.category !== 'all' ? html`<input type="hidden" name="category" value="${query.category}">` : ''}
+    ${PageShell.icon('Search', 14)}
+    <input class="settings-toolbar__input" type="search" name="q" value="${query.search}" placeholder="${audit.searchPlaceholder}" aria-label="${audit.searchPlaceholder}">
+    ${query.search.trim() !== '' ? html`<a class="settings-toolbar__clear" href="${pathWith({ search: '' })}" aria-label="${content.clearFilters}">${PageShell.icon('X', 14)}</a>` : ''}
+  </form>
+</div>
+${pageEvents.length > 0 ? html`<ul class="xxd-list">${pageEvents.map(eventItem)}</ul>${pagination}` : html`<p class="xxd-text" data-variant="secondary">${audit.emptyFiltered}</p>`}`
+    : html`<p class="xxd-text" data-variant="secondary">${audit.empty}</p>`
+}`
   }
 
   static #auditSentence(m: Messages, auditEvent: AuditEvent, names: Map<string, string>): string {

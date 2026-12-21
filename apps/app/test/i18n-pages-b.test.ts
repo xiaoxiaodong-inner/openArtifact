@@ -70,17 +70,23 @@ describe('server-rendered pages in English', () => {
     expect(chineseLines(profile)).toEqual([])
   })
 
-  it('words the members and workspace pages in English, with the audit log in sentences', async () => {
+  it('words the members, workspace, content and audit pages in English, with the audit log in sentences', async () => {
     await app.request(`/api/artifacts/${artifactId}`, { method: 'PATCH', cookie: adminCookie, body: { title: 'Pricing' } })
     const members = await englishPage('/settings/members', adminCookie)
     const workspace = await englishPage('/settings/workspace', adminCookie)
+    const content = await englishPage('/settings/content', adminCookie)
+    const audit = await englishPage('/settings/audit', adminCookie)
 
     expect(members).toContain('Invite colleagues')
     expect(members).toMatch(/2 people\./)
     expect(workspace).toContain('Let members share artifacts as public links')
-    expect(workspace).toContain('Admin log')
-    expect(workspace).toContain('renamed “Pricing page” to “Pricing”')
+    expect(content).toContain('Content')
+    expect(content).toContain('Pricing')
+    expect(audit).toContain('Admin log')
+    expect(audit).toContain('renamed “Pricing page” to “Pricing”')
     expect(chineseLines(members)).toEqual([])
     expect(chineseLines(workspace)).toEqual([])
+    expect(chineseLines(content)).toEqual([])
+    expect(chineseLines(audit)).toEqual([])
   })
 })

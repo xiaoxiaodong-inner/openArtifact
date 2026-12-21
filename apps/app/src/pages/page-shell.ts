@@ -6,7 +6,7 @@ import { fullTimeText, relativeTimeText } from '../../public/static/time-text.js
 import { ArtifactLabels } from './artifact-labels.ts'
 import { html, SafeHtml } from './html.ts'
 import { renderIconSvg, type IconName, type IconSize } from './icons.ts'
-import { ALL_SETTINGS_SECTIONS, SETTINGS_SECTION_ICONS, SETTINGS_SECTIONS, type SettingsSection } from './settings-sections.ts'
+import { SETTINGS_SECTION_ICONS, visibleSettingsSections, type SettingsSection } from './settings-sections.ts'
 
 export type { IconName }
 
@@ -275,7 +275,10 @@ ${deletedWorkspaces.length > 0 ? PageShell.#deletedWorkspacesDialog(m, deletedWo
   }
 
   static #accountMenu(m: Messages, identity: Identity): SafeHtml {
-    const sections = identity.isInstanceAdmin ? ALL_SETTINGS_SECTIONS : SETTINGS_SECTIONS
+    const sections = visibleSettingsSections({
+      isWorkspaceAdmin: identity.membership.role === 'admin',
+      isInstanceAdmin: Boolean(identity.isInstanceAdmin),
+    })
     const menuLink = (section: SettingsSection) =>
       html`<a class="xxd-menu__item" role="menuitem" href="/settings/${section}">${PageShell.icon(SETTINGS_SECTION_ICONS[section], 14)}${m.settings.sections[section]}</a>`
     return html`<button type="button" class="xxd-btn app-account-button" data-variant="ghost" data-size="sm" data-icon-only data-xxd-menu="account-menu" aria-label="${m.shell.accountMenu(identity.name)}" data-account-button data-current-workspace="${identity.membership.workspace.workspaceId}" ${identity.hasChosenName ? '' : new SafeHtml('data-needs-name')}>${PageShell.avatar(identity.name, { accountInitial: true })}</button>

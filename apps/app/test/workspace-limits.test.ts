@@ -230,13 +230,37 @@ describe('per-workspace quota overrides', () => {
     })
     expect(tokenAttempt.status).toBe(403)
 
-    // Invalid input is rejected with field error.
+    // Invalid input (including tiny floats that would round to 0 bytes or display as 0) is rejected with field error.
     const invalidArtifacts = await quotaApp.json<{ code: string; field: string }>('/api/workspace/quotas', {
       method: 'PATCH',
       cookie: instanceAdminCookie,
       body: { maxActiveArtifacts: 0 },
     })
+    const tinyFileGb = await quotaApp.json<{ code: string; field: string }>('/api/workspace/quotas', {
+      method: 'PATCH',
+      cookie: instanceAdminCookie,
+      body: { maxFileGb: 1e-12 },
+    })
+    const subMinFileGb = await quotaApp.json<{ code: string; field: string }>('/api/workspace/quotas', {
+      method: 'PATCH',
+      cookie: instanceAdminCookie,
+      body: { maxFileGb: 0.01 },
+    })
+    const subMinSharedMb = await quotaApp.json<{ code: string; field: string }>('/api/workspace/quotas', {
+      method: 'PATCH',
+      cookie: instanceAdminCookie,
+      body: { maxSharedDataMb: 0.5 },
+    })
+    const invalidSentinel = await quotaApp.json<{ code: string; field: string }>('/api/workspace/quotas', {
+      method: 'PATCH',
+      cookie: instanceAdminCookie,
+      body: { maxActiveArtifacts: 'invalid' },
+    })
     expect(invalidArtifacts).toMatchObject({ status: 400, body: { code: 'field_invalid', field: 'maxActiveArtifacts' } })
+    expect(tinyFileGb).toMatchObject({ status: 400, body: { code: 'field_invalid', field: 'maxFileGb' } })
+    expect(subMinFileGb).toMatchObject({ status: 400, body: { code: 'field_invalid', field: 'maxFileGb' } })
+    expect(subMinSharedMb).toMatchObject({ status: 400, body: { code: 'field_invalid', field: 'maxSharedDataMb' } })
+    expect(invalidSentinel).toMatchObject({ status: 400, body: { code: 'field_invalid', field: 'maxActiveArtifacts' } })
 
     // Fill the workspace to default limits (1,000 artifacts and ~1 GiB files) so publishing is blocked.
     await addStoredArtifacts(workspaceId, me.body.user.userId, 1000, { bytesEach: Math.floor(GIB / 1000) })
@@ -275,6 +299,38 @@ describe('per-workspace quota overrides', () => {
     expect(settingsAfter).toContain('1,001 / 5,000 个')
     expect(settingsAfter).toContain('/ 10 GB')
     expect(settingsAfter).toContain('/ 200 MB')
+
+    // Shared-data writes enforce the workspace's overridden maxSharedDataMb immediately.
+    const artifactId = allowedAfter.body.artifactId!
+    const tightenedShared = await quotaApp.request('/api/workspace/quotas', {
+      method: 'PATCH',
+      cookie: instanceAdminCookie,
+      body: { maxSharedDataMb: 1 },
+    })
+    expect(tightenedShared.status).toBe(200)
+    await env.DB.prepare('INSERT INTO workspace_shared_usage (workspace_id, bytes) VALUES (?1, ?2) ON CONFLICT(workspace_id) DO UPDATE SET bytes = ?2')
+      .bind(workspaceId, 1024 ** 2 - 50)
+      .run()
+    const blockedSharedWrite = await quotaApp.json<{ code: string; error: string }>(`/api/artifacts/${artifactId}/data/items/doc-1`, {
+      method: 'PUT',
+      cookie: instanceAdminCookie,
+      body: { data: { text: 'x'.repeat(200) } },
+    })
+    expect(blockedSharedWrite.status).toBe(413)
+    expect(blockedSharedWrite.body.code).toBe('shared_data_full')
+    expect(blockedSharedWrite.body.error).toContain('1 MB')
+
+    await quotaApp.request('/api/workspace/quotas', {
+      method: 'PATCH',
+      cookie: instanceAdminCookie,
+      body: { maxSharedDataMb: 10 },
+    })
+    const allowedSharedWrite = await quotaApp.request(`/api/artifacts/${artifactId}/data/items/doc-1`, {
+      method: 'PUT',
+      cookie: instanceAdminCookie,
+      body: { data: { text: 'x'.repeat(200) } },
+    })
+    expect(allowedSharedWrite.status).toBe(200)
 
     // Clearing fields resets to defaults.
     const reset = await quotaApp.json<{

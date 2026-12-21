@@ -10,11 +10,14 @@ const ICON_SHAPES = {
   Bot: '<rect x="4.5" y="8" width="15" height="12"/><path d="M12 8V4.5M10 4.5h4"/><path d="M9 13v1.5M15 13v1.5"/><path d="M2.5 12.5v4M21.5 12.5v4"/>',
   Check: '<path d="m6 12 4 4 8-8"/>',
   ChevronDown: '<path d="m6 9 6 6 6-6"/>',
+  ChevronLeft: '<path d="m15 6-6 6 6 6"/>',
+  ChevronRight: '<path d="m9 6 6 6-6 6"/>',
   Clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>',
   Columns2: '<rect x="3.5" y="4" width="17" height="16"/><path d="M12 4v16"/>',
   Copy: '<rect x="8" y="8" width="12" height="12"/><path d="M16 4H4v12"/>',
   Database: '<path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Z"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
   ExternalLink: '<path d="M11 4H4v16h16v-7"/><path d="M14 4h6v6m-10 4L20 4"/>',
+  FileText: '<path d="M5 3.5h9.5L19 8v12.5H5ZM14.5 3.5V8H19"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5H13"/>',
   FileX: '<path d="M5 3.5h9.5L19 8v12.5H5ZM14.5 3.5V8H19"/><path d="m9.5 10 5 5m0-5-5 5"/>',
   Flag: '<path d="M5 21V4"/><path d="M5 4h13l-3 4.5 3 4.5H5"/>',
   Ellipsis: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
@@ -24,6 +27,7 @@ const ICON_SHAPES = {
   Inbox: '<path d="M3.5 13 6 4.5h12l2.5 8.5v7.5h-17Z"/><path d="M3.5 13H8l1.5 2.5h5L16 13h4.5"/>',
   LayoutGrid: '<rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><rect x="14" y="14" width="6" height="6"/>',
   Link: '<path d="M10 7H4v10h6M14 7h6v10h-6M8 12h8"/>',
+  List: '<path d="M4 6h.01M4 12h.01M4 18h.01M9 6h11M9 12h11M9 18h11"/>',
   Lock: '<rect x="5" y="10" width="14" height="10.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
   LockKeyhole: '<rect x="5" y="10" width="14" height="10.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>',
   LogOut: '<path d="M10 4H4v16h6"/><path d="M10 12h11m-4-4 4 4-4 4"/>',
@@ -50,6 +54,8 @@ const ICON_SHAPES = {
 
 /** Kit icon names the pages use; the union keeps a misspelt name from reaching the browser. */
 export type IconName = keyof typeof ICON_SHAPES
+
+export const ICON_NAMES = Object.keys(ICON_SHAPES) as IconName[]
 
 /** Sizes on the kit's icon scale: beside text, inside controls, toolbar, navigation. */
 export type IconSize = 14 | 16 | 18 | 20 | 24

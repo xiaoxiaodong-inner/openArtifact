@@ -32,15 +32,28 @@ export class CommentApi {
     return Response.json({ comments: shownComments.map(comment => CommentApi.#commentJson(comment, names, deletable(comment))) })
   }
 
-  /** The agent's inbox: open comments addressed to an agent on every artifact the caller may publish to. */
+  /**
+   * The agent's inbox: open comments addressed to an agent on artifacts the caller authored or was individually granted
+   * edit access to (excluding passive workspace-wide editor access so teammates' agents do not collide on shared pages).
+   */
   async listWaitingForMyAgent(request: Request): Promise<Response> {
     const identity = await this.#context.requireIdentity()
     CommentApi.#requireInboxQuery(request)
-    const [visibleArtifacts, openThreadComments] = await Promise.all([
+    const [visibleArtifacts, grantsOfUser, openThreadComments] = await Promise.all([
       this.#context.gate.listVisible(identity),
+      this.#context.repositories.artifactAccess.listGrantsOfUser(identity.userId),
       this.#context.repositories.comments.listInOpenThreads(identity.membership.workspace.workspaceId),
     ])
-    const editableArtifacts = new Map(visibleArtifacts.filter(openedArtifact => openedArtifact.permissions.canEdit).map(openedArtifact => [openedArtifact.summary.artifactId, openedArtifact]))
+    const personalEditorIds = new Set(grantsOfUser.filter(grant => grant.role === 'editor').map(grant => grant.artifactId))
+    const editableArtifacts = new Map(
+      visibleArtifacts
+        .filter(
+          openedArtifact =>
+            openedArtifact.permissions.canEdit &&
+            (openedArtifact.summary.authorId === identity.userId || personalEditorIds.has(openedArtifact.summary.artifactId)),
+        )
+        .map(openedArtifact => [openedArtifact.summary.artifactId, openedArtifact]),
+    )
     const waitingThreads = CommentThread.allOf(openThreadComments).flatMap(thread => {
       const editableArtifact = editableArtifacts.get(thread.root.artifactId)
       return thread.root.forAgent && editableArtifact ? [{ thread, editableArtifact }] : []

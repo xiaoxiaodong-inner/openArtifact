@@ -181,6 +181,18 @@ describe('saving sharing in one request', () => {
     })
     expect(memberUpdateOnPublic.status).toBe(200)
     expect(strangerUpdateOnPublic.status).toBe(403)
+
+    // Workspace-wide edit access lets teammates edit directly without flooding every member's personal agent inbox.
+    await app.request(`/api/artifacts/${published.body.artifactId}/comments`, {
+      method: 'POST',
+      cookie: authorCookie,
+      body: { body: 'Author note for agent', forAgent: true },
+    })
+    const authorInbox = await app.json<{ comments: { artifactId: string }[] }>('/api/comments?for=me&status=open', { token: authorToken })
+    const memberToken = await app.createToken(memberCookie)
+    const memberInbox = await app.json<{ comments: { artifactId: string }[] }>('/api/comments?for=me&status=open', { token: memberToken })
+    expect(authorInbox.body.comments.map(comment => comment.artifactId)).toContain(published.body.artifactId)
+    expect(memberInbox.body.comments.map(comment => comment.artifactId)).not.toContain(published.body.artifactId)
   })
 
   it('changes nothing when any part of the save is wrong', async () => {

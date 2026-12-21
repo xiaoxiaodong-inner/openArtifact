@@ -68,17 +68,159 @@ function showOneFewerRemoved() {
   removedCount.title = m.client.home.artifactCount(remaining)
 }
 
+const MAX_CONCURRENT_PREVIEWS = 4
+const MAX_LIVE_PREVIEWS = 15
+const PREVIEW_LOAD_TIMEOUT_MS = 8000
+
+/**
+ * Virtualized iframe preview pool for home cards:
+ * - Mounts iframes only when cards enter the load zone around the viewport (no 24-iframe burst on initial load)
+ * - Caps concurrent loading to 4 at a time, prioritizing cards visible in the viewport
+ * - Evicts off-screen iframes when more than MAX_LIVE_PREVIEWS are mounted, keeping memory flat on long scrolls
+ * - Fades iframes in only after load, preventing harsh white rectangles over the cover sketch
+ */
+class PreviewPool {
+  #activeLoads = 0
+  #queue = []
+  #queued = new Set()
+  #mounted = new Map()
+  #inKeepZone = new Set()
+  #inLoadZone = new Set()
+  #loadObserver
+  #keepObserver
+
+  constructor() {
+    this.#loadObserver = new IntersectionObserver(
+      entries => {
+        for (const entry of entries) {
+          const cover = entry.target
+          if (entry.isIntersecting) {
+            this.#inLoadZone.add(cover)
+            this.#enqueue(cover)
+          } else {
+            this.#inLoadZone.delete(cover)
+          }
+        }
+        this.#drain()
+      },
+      { rootMargin: '350px 0px' },
+    )
+    this.#keepObserver = new IntersectionObserver(
+      entries => {
+        for (const entry of entries) {
+          const cover = entry.target
+          if (entry.isIntersecting) this.#inKeepZone.add(cover)
+          else this.#inKeepZone.delete(cover)
+        }
+        this.#evictOffscreen()
+      },
+      { rootMargin: '950px 0px' },
+    )
+  }
+
+  observe(root = document) {
+    for (const cover of root.querySelectorAll('.artifact-cover[data-preview-src]')) {
+      if (cover.dataset.previewObserved) continue
+      cover.dataset.previewObserved = '1'
+      this.#loadObserver.observe(cover)
+      this.#keepObserver.observe(cover)
+    }
+  }
+
+  #enqueue(cover) {
+    if (this.#mounted.has(cover) || this.#queued.has(cover)) return
+    this.#queued.add(cover)
+    this.#queue.push(cover)
+  }
+
+  #drain() {
+    while (this.#activeLoads < MAX_CONCURRENT_PREVIEWS && this.#queue.length > 0) {
+      // Prioritize cards closest to the viewport center.
+      const center = window.innerHeight / 2
+      let bestIndex = 0
+      let bestDistance = Infinity
+      for (let i = 0; i < this.#queue.length; i++) {
+        const candidate = this.#queue[i]
+        if (!candidate.isConnected || !this.#inLoadZone.has(candidate)) {
+          bestIndex = i
+          bestDistance = -1
+          break
+        }
+        const rect = candidate.getBoundingClientRect()
+        const distance = Math.abs((rect.top + rect.bottom) / 2 - center)
+        if (distance < bestDistance) {
+          bestDistance = distance
+          bestIndex = i
+        }
+      }
+      const [cover] = this.#queue.splice(bestIndex, 1)
+      this.#queued.delete(cover)
+      if (!cover.isConnected || !this.#inLoadZone.has(cover) || this.#mounted.has(cover)) continue
+      this.#mount(cover)
+    }
+  }
+
+  #mount(cover) {
+    const previewUrl = cover.dataset.previewSrc
+    if (!previewUrl) return
+    this.#activeLoads++
+    const iframe = document.createElement('iframe')
+    iframe.className = 'artifact-cover__preview'
+    iframe.setAttribute('sandbox', 'allow-scripts')
+    iframe.setAttribute('tabindex', '-1')
+    iframe.setAttribute('referrerpolicy', 'no-referrer')
+    iframe.setAttribute('title', '')
+    iframe.setAttribute('aria-hidden', 'true')
+    let settled = false
+    const finish = loaded => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (loaded && iframe.isConnected) requestAnimationFrame(() => iframe.setAttribute('data-loaded', ''))
+      this.#activeLoads = Math.max(0, this.#activeLoads - 1)
+      this.#drain()
+    }
+    const timer = setTimeout(() => finish(false), PREVIEW_LOAD_TIMEOUT_MS)
+    iframe.addEventListener('load', () => finish(true), { once: true })
+    iframe.addEventListener('error', () => finish(false), { once: true })
+    iframe.src = previewUrl
+    cover.append(iframe)
+    this.#mounted.set(cover, iframe)
+    this.#evictOffscreen()
+  }
+
+  #evictOffscreen() {
+    if (this.#mounted.size <= MAX_LIVE_PREVIEWS) return
+    const center = window.innerHeight / 2
+    const candidates = [...this.#mounted.keys()]
+      .filter(cover => !this.#inKeepZone.has(cover))
+      .map(cover => {
+        const rect = cover.getBoundingClientRect()
+        return { cover, distance: Math.abs((rect.top + rect.bottom) / 2 - center) }
+      })
+      .sort((a, b) => b.distance - a.distance)
+    for (const { cover } of candidates) {
+      if (this.#mounted.size <= MAX_LIVE_PREVIEWS) break
+      const iframe = this.#mounted.get(cover)
+      iframe?.remove()
+      this.#mounted.delete(cover)
+    }
+  }
+}
+
 /**
  * The rest of a long list arrives as the person nears its end: the server renders the next screenful at the "load
  * more" link's address, and its cards join the grid. Without scripts the link is plain paging.
  */
 class MoreCards {
   #grid
+  #previewPool
   #loading = false
   #nearEnd = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) this.#load() }, { rootMargin: '600px' })
 
-  constructor(grid) {
+  constructor(grid, previewPool) {
     this.#grid = grid
+    this.#previewPool = previewPool
     document.addEventListener('click', event => {
       if (!event.target.closest('[data-load-more]')) return
       event.preventDefault()
@@ -108,6 +250,7 @@ class MoreCards {
       const cards = [...nextPage.querySelectorAll('[data-artifact-grid] > *')]
       this.#grid.append(...cards)
       renderServerTimes(this.#grid)
+      this.#previewPool?.observe(this.#grid)
       const nextLink = nextPage.querySelector('[data-load-more]')
       if (nextLink) link.replaceWith(nextLink)
       else link.closest('.home-more').remove()
@@ -129,10 +272,16 @@ document.addEventListener('click', event => {
   if (restoreButton) restoreFromList(restoreButton)
   const purgeButton = event.target.closest('[data-purge-artifact]')
   if (purgeButton) purgeFromList(purgeButton)
+  const viewChoice = event.target.closest('[data-view-choice]')
+  if (viewChoice) {
+    document.cookie = `oa_home_view=${encodeURIComponent(viewChoice.dataset.viewChoice)}; path=/; max-age=31536000; SameSite=Lax`
+  }
 })
 document.addEventListener('change', event => {
   const navigatingSelect = event.target.closest('select[data-navigate]')
   if (navigatingSelect) location.href = navigatingSelect.value
 })
+const previewPool = new PreviewPool()
+previewPool.observe(document)
 const grid = document.querySelector('[data-artifact-grid]')
-if (grid) new MoreCards(grid)
+if (grid) new MoreCards(grid, previewPool)

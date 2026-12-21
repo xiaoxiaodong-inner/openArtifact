@@ -10,7 +10,9 @@ import { workspaceLimitsOf } from './publish-limits.ts'
 const MAX_NAME_LENGTH = 60
 const MAX_WORKSPACE_NAME_LENGTH = 40
 const MAX_ARTIFACTS_LIMIT = 1_000_000
+const MIN_FILE_GB_LIMIT = 0.1
 const MAX_FILE_GB_LIMIT = 10_240
+const MIN_SHARED_DATA_MB_LIMIT = 1
 const MAX_SHARED_DATA_MB_LIMIT = 5_120
 const GIB = 1024 ** 3
 const MIB = 1024 ** 2
@@ -216,10 +218,10 @@ export class WorkspaceApi {
       ? WorkspaceApi.#optionalPositiveInt(requestBody.raw('maxActiveArtifacts'), 'maxActiveArtifacts', MAX_ARTIFACTS_LIMIT)
       : current.maxActiveArtifacts
     const maxFileGb = requestBody.has('maxFileGb')
-      ? WorkspaceApi.#optionalPositiveNumber(requestBody.raw('maxFileGb'), 'maxFileGb', MAX_FILE_GB_LIMIT)
+      ? WorkspaceApi.#optionalPositiveNumber(requestBody.raw('maxFileGb'), 'maxFileGb', MIN_FILE_GB_LIMIT, MAX_FILE_GB_LIMIT)
       : undefined
     const maxSharedDataMb = requestBody.has('maxSharedDataMb')
-      ? WorkspaceApi.#optionalPositiveNumber(requestBody.raw('maxSharedDataMb'), 'maxSharedDataMb', MAX_SHARED_DATA_MB_LIMIT)
+      ? WorkspaceApi.#optionalPositiveNumber(requestBody.raw('maxSharedDataMb'), 'maxSharedDataMb', MIN_SHARED_DATA_MB_LIMIT, MAX_SHARED_DATA_MB_LIMIT)
       : undefined
     const quotas: WorkspaceQuotaOverrides = {
       maxActiveArtifacts,
@@ -239,10 +241,10 @@ export class WorkspaceApi {
     return value
   }
 
-  static #optionalPositiveNumber(value: unknown, field: string, max: number): number | null {
+  static #optionalPositiveNumber(value: unknown, field: string, min: number, max: number): number | null {
     if (value === null || value === '') return null
-    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > max) {
-      throw HttpError.fieldInvalid(field, `${field} must be a positive number up to ${max}`)
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+      throw HttpError.fieldInvalid(field, `${field} must be a number between ${min} and ${max}`)
     }
     return value
   }
