@@ -40,7 +40,7 @@ describe('pnpm takedown', () => {
     const restore = await app.request(`/api/artifacts/${page.artifactId}/restore`, { method: 'POST', cookie: author.cookie })
     const restorable = await app.json<{ artifacts: { artifactId: string }[] }>('/api/artifacts?removed=true', { cookie: author.cookie })
     const summary = await app.repositories.artifacts.findSummary(page.artifactId)
-    const settings = await (await app.request('/settings/workspace', { cookie: author.cookie })).text()
+    const settings = await (await app.request('/settings/content', { cookie: author.cookie })).text()
     const audit = await app.repositories.auditLog.listLatest(author.workspaceId, 10)
 
     expect(visitor.status).not.toBe(200)

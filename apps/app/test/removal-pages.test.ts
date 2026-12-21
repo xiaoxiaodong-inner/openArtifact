@@ -109,25 +109,40 @@ describe('settings for an admin', () => {
     expect(memberMembers).not.toContain('data-remove-member')
   })
 
-  it('shows every artifact as metadata with 下架 and 恢复, and the audit log as sentences', async () => {
+  it('separates content management and audit log onto dedicated admin settings pages, with filtering and access control', async () => {
     const privatePage = await app.publish({ token: authorToken }, 'Hidden diary', '<h1>private</h1>', 'private')
     const takenDown = await app.publish({ token: authorToken }, 'Leaked roadmap')
     await app.request(`/api/artifacts/${takenDown.artifactId}`, { method: 'DELETE', cookie: adminCookie })
     await app.request(`/api/artifacts/${privatePage.artifactId}`, { method: 'PATCH', cookie: authorCookie, body: { title: 'Hidden diary 2' } })
 
     const adminWorkspace = await pageText('/settings/workspace', adminCookie)
+    const adminContent = await pageText('/settings/content', adminCookie)
+    const adminRemovedOnly = await pageText('/settings/content?status=removed', adminCookie)
+    const adminAudit = await pageText('/settings/audit', adminCookie)
     const memberWorkspace = await pageText('/settings/workspace', memberCookie)
+    const memberContent = await app.request('/settings/content', { cookie: memberCookie })
+    const memberAudit = await app.request('/settings/audit', { cookie: memberCookie })
 
-    expect(adminWorkspace).toContain('内容管理')
-    expect(adminWorkspace).toContain('Hidden diary 2')
-    expect(adminWorkspace).not.toContain(`href="${privatePage.path}"`)
-    expect(adminWorkspace).toContain(`data-remove-artifact="${privatePage.artifactId}"`)
-    expect(adminWorkspace).toContain(`data-restore-artifact="${takenDown.artifactId}"`)
-    expect(adminWorkspace).toContain('管理记录')
-    expect(adminWorkspace).toContain('admin 下架了「Leaked roadmap」')
-    expect(adminWorkspace).toContain('author 把「Hidden diary」重命名为「Hidden diary 2」')
-    expect(adminWorkspace).not.toContain('private</h1>')
-    expect(memberWorkspace).not.toContain('内容管理')
-    expect(memberWorkspace).not.toContain('管理记录')
+    // Workspace settings stays focused (no giant table embedded) and links admins to Content.
+    expect(adminWorkspace).toContain('href="/settings/content"')
+    expect(adminWorkspace).not.toContain('id="content-table"')
+    // Dedicated Content workbench shows metadata, hides private links, and supports status filtering.
+    expect(adminContent).toContain('settings-flow--wide')
+    expect(adminContent).toContain('Hidden diary 2')
+    expect(adminContent).not.toContain(`href="${privatePage.path}"`)
+    expect(adminContent).toContain(`data-remove-artifact="${privatePage.artifactId}"`)
+    expect(adminContent).toContain(`data-restore-artifact="${takenDown.artifactId}"`)
+    expect(adminContent).not.toContain('private</h1>')
+    expect(adminRemovedOnly).toContain('Leaked roadmap')
+    expect(adminRemovedOnly).not.toContain('Hidden diary 2')
+    // Dedicated Audit log page shows events as sentences.
+    expect(adminAudit).toContain('管理记录')
+    expect(adminAudit).toContain('admin 下架了「Leaked roadmap」')
+    expect(adminAudit).toContain('author 把「Hidden diary」重命名为「Hidden diary 2」')
+    // Non-admins do not see admin sections and are redirected away from /settings/content and /settings/audit.
+    expect(memberWorkspace).not.toContain('href="/settings/content"')
+    expect(memberWorkspace).not.toContain('href="/settings/audit"')
+    expect(memberContent.status).toBe(302)
+    expect(memberAudit.status).toBe(302)
   })
 })

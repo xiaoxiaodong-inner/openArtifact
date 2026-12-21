@@ -132,7 +132,7 @@ describe('home page', () => {
     expect(reviewerForMeMarkup).not.toContain('Answered me')
   })
 
-  it('finds artifacts by title, author name or agent, and keeps the search when the filter, source or order changes', async () => {
+  it('finds artifacts by title, author name or agent, keeps search across sort/source changes, and resets search when switching sidebar views', async () => {
     await app.request('/api/me', { method: 'PATCH', cookie: reviewerCookie, body: { name: '周晓' } })
     const reviewerToken = await app.createToken(reviewerCookie)
     await app.publish({ token: reviewerToken, agentClient: 'Gemini CLI' }, 'Quarterly numbers')
@@ -147,8 +147,33 @@ describe('home page', () => {
     expect(withinSource).toMatch(/<button [^>]*data-open-search/)
     expect(withinSource).toMatch(/搜索「quarterly」· 1 个/)
     expect(withinSource).toContain('<option value="/?agent=Gemini+CLI&amp;sort=title&amp;q=quarterly"')
-    expect(withinSource).toMatch(/class="[^"]*home-toolbar__tag"[^>]*href="\/\?q=quarterly"[^>]*aria-label="清除筛选：Gemini CLI"/)
-    expect(withinSource).toMatch(/href="\/\?filter=mine&amp;q=quarterly"/)
+    expect(withinSource).toMatch(/class="home-pill__clear" href="\/\?q=quarterly" aria-label="清除筛选：Gemini CLI"/)
+    expect(withinSource).toMatch(/class="xxd-sidebar__item"\s+href="\/\?filter=mine"/)
+  })
+
+  it('scopes facet counts to the current sidebar view, supports author filtering, and switches cleanly between grid and list views', async () => {
+    const reviewerToken = await app.createToken(reviewerCookie)
+    await app.publish({ token: reviewerToken, agentClient: 'Cursor' }, 'Reviewer Cursor Doc')
+    await app.publish({ token: agentToken, agentClient: 'Claude Code' }, 'Author Claude Doc')
+    const { body: reviewerMe } = await app.json<{ user: { userId: string } }>('/api/me', { cookie: reviewerCookie })
+
+    const allHome = await pageText('/', authorCookie)
+    const mineHome = await pageText('/?filter=mine', authorCookie)
+    const byAuthor = await pageText(`/?author=${encodeURIComponent(reviewerMe.user.userId)}`, authorCookie)
+    const listView = await pageText('/?view=list', authorCookie)
+
+    // Author pill is available on All, hidden on Published by me.
+    expect(allHome).toContain('data-filter-pill="author"')
+    expect(mineHome).not.toContain('data-filter-pill="author"')
+    // Facet counts in Published by me exclude Cursor (only published by reviewer).
+    expect(mineHome).not.toContain('href="/?filter=mine&amp;agent=Cursor"')
+    // Author filter narrows strictly to that author's artifacts.
+    expect(byAuthor).toContain('Reviewer Cursor Doc')
+    expect(byAuthor).not.toContain('Author Claude Doc')
+    // List view renders a compact table with zero preview iframes or data-preview-src attributes.
+    expect(listView).toContain('artifact-list-table')
+    expect(listView).toContain('Reviewer Cursor Doc')
+    expect(listView).not.toContain('data-preview-src=')
   })
 
   it('says why a list is empty and offers the step that fills it, clearing only the search when the search found nothing', async () => {
@@ -188,11 +213,12 @@ describe('home page', () => {
     expect(homeMarkup).toMatch(/<time datetime="\d{4}-\d{2}-\d{2}T[^"]+" title="\d{4}-\d{2}-\d{2} \d{2}:\d{2}" data-relative>刚刚<\/time>/)
   })
 
-  it('shows live previews from the usercontent origin, isolated from the app', async () => {
+  it('queues live previews from the usercontent origin via data-preview-src, isolated from the app', async () => {
     const homeResponse = await app.request('/', { cookie: authorCookie })
     const homeMarkup = await homeResponse.text()
 
-    expect(homeMarkup).toMatch(/<iframe class="artifact-cover__preview" src="http:\/\/usercontent\.test\/s\/[^"]+index\.html\?preview" sandbox="allow-scripts"/)
+    expect(homeMarkup).toMatch(/class="xxd-card__media artifact-cover" data-preview-src="http:\/\/usercontent\.test\/s\/[^"]+index\.html\?preview"/)
+    expect(homeMarkup).not.toContain('<iframe class="artifact-cover__preview"')
     expect(homeResponse.headers.get('Content-Security-Policy')).toContain('frame-src http://usercontent.test')
   })
 
@@ -239,8 +265,8 @@ describe('home page', () => {
 
     expect(cardTitlesOf(everything).sort()).toEqual(['Open plan', 'Secret plan'])
     expect(cardTitlesOf(privateOnly)).toEqual(['Secret plan'])
-    expect(privateOnly).toMatch(/class="[^"]*home-toolbar__tag"[^>]*href="\/\?filter=mine"[^>]*aria-label="清除筛选：私有"/)
-    expect(everything).not.toContain('home-toolbar__tag')
+    expect(privateOnly).toMatch(/class="home-pill__clear" href="\/\?filter=mine" aria-label="清除筛选：私有"/)
+    expect(everything).not.toContain('home-pill__clear')
   })
 
   it('orders the cards by title under ?sort=title', async () => {
@@ -479,7 +505,7 @@ describe('settings', () => {
     const adminMenuOrder = [...adminMarkup.matchAll(/class="xxd-menu__item" role="menuitem" href="\/settings\/(\w+)"/g)].map(match => match[1])
     const adminSidebarOrder = [...adminMarkup.matchAll(/class="xxd-sidebar__item" href="\/settings\/(\w+)"/g)].map(match => match[1])
 
-    expect(adminMenuOrder).toEqual(['profile', 'agents', 'members', 'workspace', 'deployment'])
+    expect(adminMenuOrder).toEqual(['profile', 'agents', 'members', 'workspace', 'content', 'audit', 'deployment'])
     expect(adminSidebarOrder).toEqual(adminMenuOrder)
 
     const memberMarkup = await pageText('/settings/profile', reviewerCookie)

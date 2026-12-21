@@ -129,7 +129,7 @@ describe('the home page’s source filter', () => {
 
     const chinese = await app.request('/', { cookie: author })
     const english = await app.request('/', { cookie: author, headers: { 'Accept-Language': 'en' } })
-    const webSource = /<option value="(\/\?[^"]*agent=)"/
+    const webSource = /href="(\/\?[^"]*agent=)"/
 
     expect((await chinese.text()).match(webSource)?.[1]).toBe('/?agent=')
     expect((await english.text()).match(webSource)?.[1]).toBe('/?agent=')

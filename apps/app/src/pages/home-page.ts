@@ -13,16 +13,20 @@ export type HomeFilter = (typeof HOME_FILTERS)[number]
 
 export const HOME_SORTS = ['updated', 'title', 'comments'] as const
 export type HomeSort = (typeof HOME_SORTS)[number]
+export const HOME_VIEWS = ['grid', 'list'] as const
+export type HomeView = (typeof HOME_VIEWS)[number]
 export const HOME_VISIBILITIES = ['workspace', 'private', 'specified', 'public_link'] as const satisfies readonly ArtifactVisibility[]
 /** Cards on the page at first, and how many more each further load brings. */
 export const HOME_PAGE_SIZE = 24
 
 export interface HomeQuery {
   filter: HomeFilter
+  author: string | null
   agent: string | null
   visibility: ArtifactVisibility | null
   sort: HomeSort
   search: string
+  view: HomeView
   /** How many matching artifacts come before the first card shown. */
   from: number
 }
@@ -64,7 +68,7 @@ export class HomeListing {
   }
 
   countFor(filter: HomeFilter): number {
-    return this.#artifactsFor(filter).filter(openedArtifact => this.#matchesFilter(openedArtifact, filter)).length
+    return this.#scopedArtifacts(filter).length
   }
 
   /** The artifact just removed on the viewer page, when the person may still restore it. */
@@ -77,13 +81,25 @@ export class HomeListing {
     return [...this.#visibleArtifacts, ...this.#restorableArtifacts, ...this.#sharedArtifacts].flatMap(({ summary }) => [summary.authorId, summary.removal?.removedBy ?? null])
   }
 
-  agentCounts(): { agent: string; count: number }[] {
+  /** Counts per publishing source within the active sidebar filter. */
+  agentCounts(filter: HomeFilter = 'all'): { agent: string; count: number }[] {
     const countByAgent = new Map<string, number>()
-    for (const { summary } of this.#visibleArtifacts) {
+    for (const { summary } of this.#scopedArtifacts(filter)) {
       const agent = HomeListing.sourceOf(summary.publishedVia)
       countByAgent.set(agent, (countByAgent.get(agent) ?? 0) + 1)
     }
     return [...countByAgent].map(([agent, count]) => ({ agent, count })).sort((left, right) => right.count - left.count)
+  }
+
+  /** Counts per author within the active sidebar filter. */
+  authorCounts(filter: HomeFilter, authorNames: Map<string, string>, locale: string): { authorId: string; name: string; count: number }[] {
+    const countByAuthor = new Map<string, number>()
+    for (const { summary } of this.#scopedArtifacts(filter)) {
+      countByAuthor.set(summary.authorId, (countByAuthor.get(summary.authorId) ?? 0) + 1)
+    }
+    return [...countByAuthor]
+      .map(([authorId, count]) => ({ authorId, name: authorNames.get(authorId) ?? authorId, count }))
+      .sort((left, right) => right.count - left.count || left.name.localeCompare(right.name, locale))
   }
 
   /**
@@ -101,13 +117,14 @@ export class HomeListing {
   /** A search matches the title, the author's name or the source, ignoring case. The list comes most recently updated first. */
   matching(m: Messages, query: HomeQuery, authorNames: Map<string, string>): OpenedArtifact[] {
     const searchText = query.search.trim().toLowerCase()
-    const matches = this.#artifactsFor(query.filter).filter(openedArtifact => {
+    const matches = this.#scopedArtifacts(query.filter).filter(openedArtifact => {
       const { summary } = openedArtifact
+      const matchesAuthor = query.author === null || summary.authorId === query.author
       const matchesAgent = query.agent === null || HomeListing.sourceOf(summary.publishedVia) === query.agent
       const matchesVisibility = query.visibility === null || summary.sharing.visibility === query.visibility
       const searchedFields = [summary.title, authorNames.get(summary.authorId) ?? '', ArtifactLabels.publishedVia(m, summary.publishedVia)]
       const matchesSearch = searchText === '' || searchedFields.some(field => field.toLowerCase().includes(searchText))
-      return this.#matchesFilter(openedArtifact, query.filter) && matchesAgent && matchesVisibility && matchesSearch
+      return matchesAuthor && matchesAgent && matchesVisibility && matchesSearch
     })
     switch (query.sort) {
       case 'updated':
@@ -125,11 +142,15 @@ export class HomeListing {
     return { artifacts: matches.slice(query.from, end), total: matches.length, nextFrom: end < matches.length ? end : null }
   }
 
-  /** How many artifacts of the listing each visibility holds, for the filter that narrows by it. */
-  visibilityCounts(): Map<ArtifactVisibility, number> {
+  /** How many artifacts of the current sidebar filter each visibility holds, for the filter that narrows by it. */
+  visibilityCounts(filter: HomeFilter = 'all'): Map<ArtifactVisibility, number> {
     const counts = new Map<ArtifactVisibility, number>()
-    for (const { summary } of this.#visibleArtifacts) counts.set(summary.sharing.visibility, (counts.get(summary.sharing.visibility) ?? 0) + 1)
+    for (const { summary } of this.#scopedArtifacts(filter)) counts.set(summary.sharing.visibility, (counts.get(summary.sharing.visibility) ?? 0) + 1)
     return counts
+  }
+
+  #scopedArtifacts(filter: HomeFilter): OpenedArtifact[] {
+    return this.#artifactsFor(filter).filter(openedArtifact => this.#matchesFilter(openedArtifact, filter))
   }
 
   /** The workspaces of shared artifacts outside the current one, whose cards name where they come from. */
@@ -222,54 +243,119 @@ ${PageShell.jsonData('home-config', { justRemoved: HomePage.#justRemovedJson(mod
 
   static #artifactsSection(model: HomeModel): SafeHtml {
     const { m, query, page } = model
-    const isNarrowed = query.agent !== null || query.visibility !== null
+    const isNarrowed = query.author !== null || query.agent !== null || query.visibility !== null || query.search.trim() !== ''
     const hasCards = page.total > 0
     return html`${model.identity.hasChosenName || !hasCards ? '' : HomePage.#nameNudge(m, model.identity)}<header class="xxd-page-header home-header">
   <div class="xxd-page-header__row">
     <h1 class="xxd-page-header__title">${query.search.trim() !== '' ? m.home.headingSearch : query.filter === 'all' ? m.home.headingAll : m.home.filters[query.filter]}${hasCards && query.search.trim() === '' ? html`<span class="home-count">${String(page.total)}</span>` : ''}</h1>
-    ${hasCards ? html`<div class="xxd-page-header__actions"><a class="xxd-btn" data-variant="primary" href="/settings/agents">${m.home.letAgentPublish}</a></div>` : ''}
   </div>
   <p class="xxd-page-header__desc">${m.home.filterDescriptions[query.filter]}</p>
 </header>
 ${hasCards || isNarrowed ? HomePage.#toolbar(model) : ''}
 ${query.search.trim() !== '' ? HomePage.#resultLine(m, page.total, query) : ''}
-${hasCards ? HomePage.#grid(model) : HomePage.#emptyState(HomePage.#emptyStateOf(m, query, model.identity))}`
+${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(model)) : HomePage.#emptyState(HomePage.#emptyStateOf(m, query, model.identity))}`
   }
 
   /**
-   * Narrowing and ordering the list: where a page came from, who can see it, and what comes first. Each is a plain
-   * select that goes to the list's new address, so it works the same on a phone; what narrows the list also shows
-   * as a tag that takes it off again.
+   * Compact unified filter bar: inline quick filter, pill popover menus whose counts follow the current sidebar view
+   * (with inline clear × instead of duplicate tags), quiet sort select, and Grid/List view switch.
    */
   static #toolbar(model: HomeModel): SafeHtml {
-    const { m, query, listing } = model
+    const { m, query, listing, authorNames } = model
     const tools = m.home.toolbar
     const pathWith = (change: Partial<HomeQuery>) => HomePage.#homePath({ ...query, from: 0, ...change })
-    const option = (label: string, path: string, selected: boolean) => html`<option value="${path}" ${selected ? new SafeHtml('selected') : ''}>${label}</option>`
-    const select = (label: string, name: string, options: SafeHtml[]) => html`<label class="xxd-select home-toolbar__select" data-size="sm"><span class="xxd-sr-only">${label}</span><select data-navigate data-toolbar="${name}">${options}</select></label>`
-    const agentCounts = listing.agentCounts()
-    const visibilityCounts = listing.visibilityCounts()
-    const sources = agentCounts.length > 1 || query.agent !== null
-      ? select(tools.source, 'source', [
-          option(tools.allSources, pathWith({ agent: null }), query.agent === null),
-          ...agentCounts.map(({ agent, count }) => option(tools.withCount({ label: HomeListing.sourceLabel(m, agent), count }), pathWith({ agent }), query.agent === agent)),
-        ])
+    const filterPill = (
+      id: string,
+      label: string,
+      selectedLabel: string | null,
+      clearPath: string,
+      allLabel: string,
+      items: { label: string; count: number; path: string; selected: boolean }[],
+    ) => {
+      const menuId = `home-filter-${id}`
+      const menuItems = html`<a class="xxd-menu__item home-pill__item" role="menuitemradio" aria-checked="${String(selectedLabel === null)}" href="${clearPath}"><span>${allLabel}</span></a>
+        ${items.map(item => html`<a class="xxd-menu__item home-pill__item" role="menuitemradio" aria-checked="${String(item.selected)}" href="${item.path}"><span>${item.label}</span><span class="home-pill__count">${String(item.count)}</span></a>`)}`
+      const trigger =
+        selectedLabel !== null
+          ? html`<span class="home-pill home-pill--active" data-filter-pill="${id}"><button type="button" class="home-pill__trigger" data-xxd-menu="${menuId}">${tools.selected({ label, value: selectedLabel })}</button><a class="home-pill__clear" href="${clearPath}" aria-label="${tools.clear(selectedLabel)}">${PageShell.icon('X', 14)}</a></span>`
+          : html`<button type="button" class="home-pill" data-filter-pill="${id}" data-xxd-menu="${menuId}"><span>${label}</span>${PageShell.icon('ChevronDown', 14)}</button>`
+      return html`${trigger}<div class="xxd-menu home-pill__menu" id="${menuId}" role="menu" popover>${menuItems}</div>`
+    }
+
+    const authorCounts = query.filter === 'mine' ? [] : listing.authorCounts(query.filter, authorNames, m.meta.lang)
+    const selectedAuthorName = query.author === null ? null : (authorNames.get(query.author) ?? query.author)
+    const authorPill =
+      query.filter !== 'mine' && (authorCounts.length > 1 || query.author !== null)
+        ? filterPill(
+            'author',
+            tools.author,
+            selectedAuthorName,
+            pathWith({ author: null }),
+            tools.allAuthors,
+            authorCounts.map(({ authorId, name, count }) => ({ label: name, count, path: pathWith({ author: authorId }), selected: query.author === authorId })),
+          )
+        : ''
+
+    const agentCounts = listing.agentCounts(query.filter)
+    const selectedSourceLabel = query.agent === null ? null : HomeListing.sourceLabel(m, query.agent)
+    const sourcePill =
+      agentCounts.length > 1 || query.agent !== null
+        ? filterPill(
+            'source',
+            tools.source,
+            selectedSourceLabel,
+            pathWith({ agent: null }),
+            tools.allSources,
+            agentCounts.map(({ agent, count }) => ({ label: HomeListing.sourceLabel(m, agent), count, path: pathWith({ agent }), selected: query.agent === agent })),
+          )
+        : ''
+
+    const visibilityCounts = listing.visibilityCounts(query.filter)
+    const selectedVisibilityLabel = query.visibility === null ? null : ArtifactLabels.visibility(m, query.visibility)
+    const visibilityPill =
+      visibilityCounts.size > 1 || query.visibility !== null
+        ? filterPill(
+            'visibility',
+            tools.visibility,
+            selectedVisibilityLabel,
+            pathWith({ visibility: null }),
+            tools.allVisibilities,
+            HOME_VISIBILITIES.filter(visibility => visibilityCounts.has(visibility) || query.visibility === visibility).map(visibility => ({
+              label: ArtifactLabels.visibility(m, visibility),
+              count: visibilityCounts.get(visibility) ?? 0,
+              path: pathWith({ visibility }),
+              selected: query.visibility === visibility,
+            })),
+          )
+        : ''
+
+    const hasActiveFilter = query.author !== null || query.agent !== null || query.visibility !== null || query.search.trim() !== ''
+    const resetLink = hasActiveFilter
+      ? html`<a class="home-toolbar__reset" href="${pathWith({ author: null, agent: null, visibility: null, search: '' })}">${tools.resetAll}</a>`
       : ''
-    const visibilities = visibilityCounts.size > 1 || query.visibility !== null
-      ? select(tools.visibility, 'visibility', [
-          option(tools.allVisibilities, pathWith({ visibility: null }), query.visibility === null),
-          ...HOME_VISIBILITIES.filter(visibility => visibilityCounts.has(visibility) || query.visibility === visibility).map(visibility =>
-            option(tools.withCount({ label: ArtifactLabels.visibility(m, visibility), count: visibilityCounts.get(visibility) ?? 0 }), pathWith({ visibility }), query.visibility === visibility),
-          ),
-        ])
-      : ''
-    const sort = select(tools.sort, 'sort', HOME_SORTS.map(sortBy => option(tools.sorts[sortBy], pathWith({ sort: sortBy }), query.sort === sortBy)))
-    const tag = (label: string, path: string) => html`<a class="xxd-chip home-toolbar__tag" data-size="sm" href="${path}" aria-label="${tools.clear(label)}">${label}${PageShell.icon('X', 14)}</a>`
+
+    const sortOptions = HOME_SORTS.map(sortBy => html`<option value="${pathWith({ sort: sortBy })}" ${query.sort === sortBy ? new SafeHtml('selected') : ''}>${tools.sorts[sortBy]}</option>`)
+    const sort = html`<label class="xxd-select home-toolbar__sort" data-size="sm" data-variant="bare"><span class="xxd-sr-only">${tools.sort}</span><select data-navigate data-toolbar="sort">${sortOptions}</select></label>`
+
+    const viewSwitch = html`<div class="home-view-switch" role="group" aria-label="${tools.viewLabel}">
+      <a class="home-view-switch__btn" href="${pathWith({ view: 'grid' })}" ${query.view === 'grid' ? html`aria-current="true"` : ''} data-view-choice="grid" title="${tools.views.grid}">${PageShell.icon('LayoutGrid', 14)}<span>${tools.views.grid}</span></a>
+      <a class="home-view-switch__btn" href="${pathWith({ view: 'list' })}" ${query.view === 'list' ? html`aria-current="true"` : ''} data-view-choice="list" title="${tools.views.list}">${PageShell.icon('List', 14)}<span>${tools.views.list}</span></a>
+    </div>`
+
     return html`<div class="home-toolbar" role="group" aria-label="${tools.label}">
-  ${sources}${visibilities}
-  ${query.agent !== null ? tag(HomeListing.sourceLabel(m, query.agent), pathWith({ agent: null })) : ''}
-  ${query.visibility !== null ? tag(ArtifactLabels.visibility(m, query.visibility), pathWith({ visibility: null })) : ''}
-  <span class="home-toolbar__spacer"></span>${sort}
+  <form class="home-toolbar__search" action="/" method="get">
+    ${query.filter !== 'all' ? html`<input type="hidden" name="filter" value="${query.filter}">` : ''}
+    ${query.author !== null ? html`<input type="hidden" name="author" value="${query.author}">` : ''}
+    ${query.agent !== null ? html`<input type="hidden" name="agent" value="${query.agent}">` : ''}
+    ${query.visibility !== null ? html`<input type="hidden" name="visibility" value="${query.visibility}">` : ''}
+    ${query.sort !== 'updated' ? html`<input type="hidden" name="sort" value="${query.sort}">` : ''}
+    ${query.view !== 'grid' ? html`<input type="hidden" name="view" value="${query.view}">` : ''}
+    ${PageShell.icon('Search', 14)}
+    <input class="home-toolbar__search-input" type="search" name="q" value="${query.search}" placeholder="${tools.searchPlaceholder}" aria-label="${tools.searchPlaceholder}">
+    ${query.search.trim() !== '' ? html`<a class="home-toolbar__search-clear" href="${pathWith({ search: '' })}" aria-label="${tools.clearSearch}">${PageShell.icon('X', 14)}</a>` : ''}
+  </form>
+  <div class="home-toolbar__pills">${authorPill}${sourcePill}${visibilityPill}${resetLink}</div>
+  <div class="home-toolbar__end">${sort}${viewSwitch}</div>
 </div>`
   }
 
@@ -319,10 +405,12 @@ ${hasCards ? HomePage.#grid(model) : HomePage.#emptyState(HomePage.#emptyStateOf
   static #homePath(query: HomeQuery): string {
     const searchParams = new URLSearchParams()
     if (query.filter !== 'all') searchParams.set('filter', query.filter)
+    if (query.author !== null) searchParams.set('author', query.author)
     if (query.agent !== null) searchParams.set('agent', query.agent)
     if (query.visibility !== null) searchParams.set('visibility', query.visibility)
     if (query.sort !== 'updated') searchParams.set('sort', query.sort)
     if (query.search.trim() !== '') searchParams.set('q', query.search.trim())
+    if (query.view !== 'grid') searchParams.set('view', query.view)
     if (query.from > 0) searchParams.set('from', String(query.from))
     const queryString = searchParams.toString()
     return queryString === '' ? '/' : `/?${queryString}`
@@ -334,8 +422,8 @@ ${hasCards ? HomePage.#grid(model) : HomePage.#emptyState(HomePage.#emptyStateOf
       const isCurrent = model.query.filter === filter
       const count = model.listing.countFor(filter)
       const somethingWaits = WAITING_FILTERS.some(waitingFilter => waitingFilter === filter) && count > 0
-      // An empty badge is hidden: a column of zeros says nothing, so only a filter holding something shows its count.
-      return html`<a class="xxd-sidebar__item" ${filter === 'removed' ? html`data-removed-count` : ''} href="${HomePage.#homePath({ ...model.query, filter, agent: null, visibility: null, from: 0 })}" ${isCurrent ? html`aria-current="page"` : ''}>${PageShell.icon(FILTER_ICONS[filter], 18)}<span>${m.home.filters[filter]}</span><span class="xxd-badge" ${somethingWaits ? html`data-tone="warning"` : ''} title="${m.home.sidebar.countTitle(count)}">${count > 0 ? count : ''}</span></a>`
+      // Switching views clears narrowed filters and search text so the person never gets trapped in a stale query.
+      return html`<a class="xxd-sidebar__item" ${filter === 'removed' ? html`data-removed-count` : ''} href="${HomePage.#homePath({ ...model.query, filter, author: null, agent: null, visibility: null, search: '', from: 0 })}" ${isCurrent ? html`aria-current="page"` : ''}>${PageShell.icon(FILTER_ICONS[filter], 18)}<span>${m.home.filters[filter]}</span><span class="xxd-badge" ${somethingWaits ? html`data-tone="warning"` : ''} title="${m.home.sidebar.countTitle(count)}">${count > 0 ? count : ''}</span></a>`
     }
     return html`<nav class="xxd-sidebar app-sidebar home-sidebar" aria-label="${m.home.sidebar.filter}"><div class="xxd-sidebar__body">
   <div class="home-sidebar__filter-row">
@@ -354,6 +442,41 @@ ${hasCards ? HomePage.#grid(model) : HomePage.#emptyState(HomePage.#emptyStateOf
     return html`${earlier}<div class="xxd-grid artifact-grid" data-artifact-grid>${page.artifacts.map(openedArtifact => HomePage.#card(openedArtifact, model))}</div>${more}`
   }
 
+  /** Compact list view: zero iframes, full untruncated titles and summaries for scanning large workspaces. */
+  static #list(model: HomeModel): SafeHtml {
+    const { m, query, page } = model
+    const cols = m.home.listTable
+    const more = page.nextFrom === null
+      ? ''
+      : html`<p class="home-more"><a class="xxd-btn" href="${HomePage.#homePath({ ...query, from: page.nextFrom })}" data-load-more>${m.home.loadMore(page.total - page.nextFrom)}</a></p>`
+    const earlier = query.from > 0 ? html`<p class="home-more"><a class="xxd-btn" data-variant="ghost" href="${HomePage.#homePath({ ...query, from: 0 })}">${PageShell.icon('ArrowLeft', 14)}${m.home.backToFirst}</a></p>` : ''
+    const row = ({ summary }: OpenedArtifact) => {
+      const unresolvedCount = model.listing.unresolvedCount(summary.artifactId)
+      const forAgentCount = model.listing.forAgentCount(summary.artifactId)
+      const authorName = model.authorNames.get(summary.authorId) ?? ''
+      const visibility = summary.sharing.visibility
+      const otherWorkspace = model.workspaceNames.get(summary.workspaceId)
+      const commentsText = m.home.unresolvedComments({ count: unresolvedCount, forAgent: forAgentCount })
+      return html`<tr>
+    <td class="artifact-list__title-cell">
+      <a class="xxd-link artifact-list__title" href="${ArtifactPath.of(summary)}" title="${summary.title}">${summary.title}</a>
+      ${summary.summary ? html`<span class="xxd-text artifact-list__summary" data-variant="caption">${summary.summary}</span>` : ''}
+      ${otherWorkspace !== undefined ? html`<span class="xxd-badge artifact-list__workspace">${PageShell.icon('Users', 14)}${otherWorkspace}</span>` : ''}
+    </td>
+    <td>
+      <span class="artifact-meta" title="${ArtifactLabels.publishedBy(m, authorName, summary.publishedVia)}">${PageShell.avatar(authorName, { size: 'sm' })}<span class="artifact-meta__who">${authorName}</span>${summary.publishedVia ? html`<span class="artifact-meta__agent">${PageShell.agentMark(summary.publishedVia)}${summary.publishedVia}</span>` : ''}</span>
+    </td>
+    <td><span class="xxd-badge" ${visibility === 'public_link' ? html`data-tone="success"` : ''}>${ArtifactLabels.visibility(m, visibility)}</span></td>
+    <td>${unresolvedCount > 0 ? html`<span class="xxd-badge" data-tone="warning" title="${commentsText}">${PageShell.icon('MessageSquare', 14)}${String(unresolvedCount)}</span>` : html`<span class="xxd-text" data-variant="secondary">—</span>`}</td>
+    <td><span class="artifact-card__when">${summary.version > 1 ? html`<span class="xxd-mono">v${summary.version}</span>` : ''}${PageShell.relativeTime(m, summary.updatedAt, model.now)}</span></td>
+  </tr>`
+    }
+    return html`${earlier}<div class="xxd-table-wrap"><table class="xxd-table artifact-list-table stack-table" data-interactive>
+  <thead><tr><th>${cols.title}</th><th>${cols.author}</th><th>${cols.visibility}</th><th>${cols.comments}</th><th>${cols.updated}</th></tr></thead>
+  <tbody data-artifact-grid>${page.artifacts.map(row)}</tbody>
+</table></div>${more}`
+  }
+
   static #card({ summary }: OpenedArtifact, model: HomeModel): SafeHtml {
     const { m } = model
     const unresolvedCount = model.listing.unresolvedCount(summary.artifactId)
@@ -368,12 +491,12 @@ ${hasCards ? HomePage.#grid(model) : HomePage.#emptyState(HomePage.#emptyStateOf
     const commentBadge = unresolvedCount > 0 ? html`<span class="artifact-chip artifact-chip--comments" title="${commentsText}"><span class="artifact-chip__dot"></span>${PageShell.icon('MessageSquare', 14)}<span aria-hidden="true">${String(unresolvedCount)}</span><span class="xxd-sr-only">${commentsText}</span></span>` : ''
     const otherWorkspace = model.workspaceNames.get(summary.workspaceId)
     const workspaceBadge = otherWorkspace === undefined ? '' : html`<span class="artifact-chip" title="${m.home.fromWorkspace(otherWorkspace)}">${PageShell.icon('Users', 14)}${otherWorkspace}</span>`
-    // The cover is decoration; what it says about the card (who can see it, what waits on it) is read out with the link.
+    const previewUrl = model.previewUrls.get(summary.artifactId)
+    // Preview iframes are mounted lazily and recycled off-screen by home.js PreviewPool via data-preview-src.
     return html`<a class="xxd-card artifact-card" href="${ArtifactPath.of(summary)}">
-  <div class="xxd-card__media artifact-cover">
+  <div class="xxd-card__media artifact-cover"${previewUrl ? html` data-preview-src="${previewUrl}"` : ''}>
     <span class="artifact-cover__sketch" aria-hidden="true"><span class="artifact-cover__title"></span><span class="artifact-cover__line"></span><span class="artifact-cover__line"></span>
     <span class="artifact-cover__blocks"><span></span><span></span><span></span></span></span>
-    ${HomePage.#livePreview(model.previewUrls.get(summary.artifactId))}
     ${workspaceBadge || sharingBadge ? html`<span class="artifact-cover__chips">${workspaceBadge}${sharingBadge}</span>` : ''}
     ${commentBadge}
   </div>
@@ -387,12 +510,6 @@ ${hasCards ? HomePage.#grid(model) : HomePage.#emptyState(HomePage.#emptyStateOf
 </a>`
   }
 
-  // Scripts may run so charts and data pages look right; without allow-same-origin the preview is as isolated as the viewer.
-  static #livePreview(previewUrl: string | undefined): SafeHtml | string {
-    if (!previewUrl) return ''
-    return html`<iframe class="artifact-cover__preview" src="${previewUrl}" sandbox="allow-scripts" loading="lazy" tabindex="-1" referrerpolicy="no-referrer" title="" aria-hidden="true"></iframe>`
-  }
-
   // A search that finds nothing is undone by clearing the search alone; each filter says what would fill it.
   static #emptyStateOf(m: Messages, query: HomeQuery, identity: Identity): EmptyState {
     const { empty } = m.home
@@ -400,8 +517,8 @@ ${hasCards ? HomePage.#grid(model) : HomePage.#emptyState(HomePage.#emptyStateOf
     if (searchText !== '') {
       return { icon: 'SearchX', title: empty.searchTitle(searchText), text: empty.searchText, actions: [{ label: empty.clearSearch, href: HomePage.#homePath({ ...query, search: '' }), primary: false }] }
     }
-    if (query.agent !== null || query.visibility !== null) {
-      return { icon: 'SearchX', title: empty.narrowedTitle, text: '', actions: [{ label: empty.viewAll, href: HomePage.#homePath({ ...query, agent: null, visibility: null, from: 0 }), primary: false }] }
+    if (query.author !== null || query.agent !== null || query.visibility !== null) {
+      return { icon: 'SearchX', title: empty.narrowedTitle, text: '', actions: [{ label: empty.viewAll, href: HomePage.#homePath({ ...query, author: null, agent: null, visibility: null, from: 0 }), primary: false }] }
     }
     const connectAgent = { label: empty.connectAgent, href: '/settings/agents', primary: true }
     // An empty workspace is the moment to bring people in; only its admins can invite them.

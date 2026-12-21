@@ -11,17 +11,28 @@ import { SenderNetwork } from '../sender-network.ts'
 import { HttpCookies } from '../http-cookies.ts'
 import { HttpError } from '../http-error.ts'
 import { LOCALE_COOKIE } from '../i18n/resolve-locale.ts'
-import { HOME_FILTERS, HOME_SORTS, HOME_VISIBILITIES, HomeListing, HomePage, type HomeQuery } from './home-page.ts'
+import { HOME_FILTERS, HOME_SORTS, HOME_VIEWS, HOME_VISIBILITIES, HomeListing, HomePage, type HomeQuery, type HomeView } from './home-page.ts'
 import { LoginPage } from './login-page.ts'
 import { MessagePages, type PasswordPrompt } from './message-pages.ts'
 import { PersonalPage } from './personal-page.ts'
 import { ProfileShareCard, ShareCard } from '../share/share-card.ts'
-import { SettingsPage, type DeploymentSettingsModel, type SettingsUsage, type WorkspaceAdministration } from './settings-page.ts'
+import {
+  AUDIT_CATEGORIES,
+  CONTENT_SORTS,
+  CONTENT_STATUSES,
+  SettingsPage,
+  type AuditQuery,
+  type ContentQuery,
+  type DeploymentSettingsModel,
+  type SettingsUsage,
+  type WorkspaceAdministration,
+} from './settings-page.ts'
 import { ALL_SETTINGS_SECTIONS, type SettingsSection } from './settings-sections.ts'
 import { ViewerPage, type Byline, type OlderVersion, type ViewerModel } from './viewer-page.ts'
 
 const UNLOCK_COOKIE_SECONDS = 30 * 24 * 60 * 60
-const AUDIT_EVENTS_SHOWN = 50
+const AUDIT_EVENTS_SHOWN = 200
+const HOME_VIEW_COOKIE = 'oa_home_view'
 const DAY_SECONDS = 24 * 60 * 60
 const YEAR_SECONDS = 365 * 24 * 60 * 60
 
@@ -118,24 +129,29 @@ export class PageRoutes {
       this.#workspaceNames(listing.otherWorkspaceIds()),
       this.#context.repositories.workspaces.listRestorable(identity.userId, WorkspaceDeletion.purgeCutoff(Date.now())),
     ])
-    const query = PageRoutes.#homeQuery(searchParams)
+    const query = PageRoutes.#homeQuery(searchParams, HttpCookies.read(request, HOME_VIEW_COOKIE))
     const [authorNames, m] = await Promise.all([this.#context.people.namesOf(listing.peopleIds()), this.#context.messages()])
     const page = listing.page(m, query, authorNames)
-    const previewUrls = await this.#previewUrls(page.artifacts)
+    const previewUrls = query.view === 'list' ? new Map<string, string>() : await this.#previewUrls(page.artifacts)
     const justRemoved = listing.restorable(searchParams.get('removed'))
     return HomePage.render({ m, identity, listing, query, page, authorNames, workspaceNames, deletedWorkspaces, previewUrls, justRemoved, usercontentOrigin: this.#settings.usercontentOrigin, now: Date.now() })
   }
 
   // The address is typed by people too, so anything it does not recognise falls back to the default.
-  static #homeQuery(searchParams: URLSearchParams): HomeQuery {
+  static #homeQuery(searchParams: URLSearchParams, savedView: string | null = null): HomeQuery {
     const requested = (name: string) => searchParams.get(name)
     const from = Number(requested('from'))
+    const requestedAuthor = requested('author')
+    const requestedView = requested('view')
+    const view: HomeView = HOME_VIEWS.find(candidate => candidate === requestedView) ?? HOME_VIEWS.find(candidate => candidate === savedView) ?? 'grid'
     return {
       filter: HOME_FILTERS.find(filter => filter === requested('filter')) ?? 'all',
+      author: requestedAuthor !== null && requestedAuthor !== '' ? requestedAuthor : null,
       agent: requested('agent'),
       visibility: HOME_VISIBILITIES.find(visibility => visibility === requested('visibility')) ?? null,
       sort: HOME_SORTS.find(sort => sort === requested('sort')) ?? 'updated',
       search: requested('q') ?? '',
+      view,
       from: Number.isSafeInteger(from) && from > 0 ? from : 0,
     }
   }
@@ -295,10 +311,14 @@ export class PageRoutes {
     if (!identity || this.#context.requestIdentity.usesAccessToken) return this.#redirectToLogin(request)
     const section = ALL_SETTINGS_SECTIONS.find(candidate => candidate === requestedSection)
     const isInstanceAdmin = await this.#context.isInstanceAdmin(identity)
+    const isWorkspaceAdmin = identity.membership.role === 'admin'
     if (!section || (section === 'deployment' && !isInstanceAdmin)) {
       return Response.redirect(new URL('/settings/agents', this.#context.appOrigin).toString(), 302)
     }
-    return this.#settingsPage(identity, section, isInstanceAdmin)
+    if ((section === 'content' || section === 'audit') && !isWorkspaceAdmin) {
+      return Response.redirect(new URL('/settings/workspace', this.#context.appOrigin).toString(), 302)
+    }
+    return this.#settingsPage(request, identity, section, isInstanceAdmin)
   }
 
   // A live preview of each card on the page stands in for a screenshot; the browser loads it as the card nears the screen.
@@ -319,15 +339,42 @@ export class PageRoutes {
     return new Response(guide.file('llms-txt').content, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
   }
 
-  async #settingsPage(identity: Identity, section: SettingsSection, isInstanceAdmin: boolean): Promise<Response> {
-    const [accessTokens, members, administration, usage, deployment] = await Promise.all([
-      this.#context.repositories.accessTokens.listForUser(identity.userId),
-      this.#context.repositories.workspaces.listMembers(identity.membership.workspace.workspaceId),
-      section === 'workspace' ? this.#workspaceAdministration(identity) : null,
-      section === 'workspace' ? this.#workspaceUsage(identity.membership.workspace.workspaceId) : null,
-      section === 'deployment' && isInstanceAdmin ? this.#deploymentSettingsModel() : null,
+  static #contentQuery(searchParams: URLSearchParams): ContentQuery {
+    const requested = (name: string) => searchParams.get(name)
+    const page = Number(requested('page'))
+    const author = requested('author')
+    return {
+      status: CONTENT_STATUSES.find(candidate => candidate === requested('status')) ?? 'all',
+      search: requested('q') ?? '',
+      author: author !== null && author !== '' ? author : null,
+      sort: CONTENT_SORTS.find(candidate => candidate === requested('sort')) ?? 'updated',
+      page: Number.isSafeInteger(page) && page > 0 ? page : 1,
+    }
+  }
+
+  static #auditQuery(searchParams: URLSearchParams): AuditQuery {
+    const requested = (name: string) => searchParams.get(name)
+    const page = Number(requested('page'))
+    return {
+      category: AUDIT_CATEGORIES.find(candidate => candidate === requested('category')) ?? 'all',
+      search: requested('q') ?? '',
+      page: Number.isSafeInteger(page) && page > 0 ? page : 1,
+    }
+  }
+
+  async #settingsPage(request: Request, identity: Identity, section: SettingsSection, isInstanceAdmin: boolean): Promise<Response> {
+    const searchParams = new URL(request.url).searchParams
+    const workspaceId = identity.membership.workspace.workspaceId
+    const isWorkspaceAdmin = identity.membership.role === 'admin'
+    const [accessTokens, members, administration, usage, livePublicLinkCount, deployment] = await Promise.all([
+      section === 'agents' ? this.#context.repositories.accessTokens.listForUser(identity.userId) : Promise.resolve([]),
+      section === 'members' ? this.#context.repositories.workspaces.listMembers(workspaceId) : Promise.resolve([]),
+      section === 'content' || section === 'audit' ? this.#workspaceAdministration(identity, section) : Promise.resolve(null),
+      section === 'workspace' ? this.#workspaceUsage(workspaceId) : Promise.resolve(null),
+      section === 'workspace' && isWorkspaceAdmin ? this.#livePublicLinkCount(identity) : Promise.resolve(0),
+      section === 'deployment' && isInstanceAdmin ? this.#deploymentSettingsModel() : Promise.resolve(null),
     ])
-    const guideFiles = new AgentGuide(this.#context.appOrigin, this.#settings.mcpUrl).files()
+    const guideFiles = section === 'agents' ? new AgentGuide(this.#context.appOrigin, this.#settings.mcpUrl).files() : []
     return SettingsPage.render({
       m: await this.#context.messages(),
       identity,
@@ -339,10 +386,18 @@ export class PageRoutes {
       members,
       administration,
       usage,
+      livePublicLinkCount,
+      contentQuery: section === 'content' ? PageRoutes.#contentQuery(searchParams) : null,
+      auditQuery: section === 'audit' ? PageRoutes.#auditQuery(searchParams) : null,
       isInstanceAdmin,
       deployment,
       now: Date.now(),
     })
+  }
+
+  async #livePublicLinkCount(identity: Identity): Promise<number> {
+    const artifacts = await this.#context.gate.listWorkspace(identity)
+    return artifacts.filter(({ summary }) => summary.sharing.visibility === 'public_link' && summary.removal === null).length
   }
 
   async #deploymentSettingsModel(): Promise<DeploymentSettingsModel> {
@@ -359,15 +414,16 @@ export class PageRoutes {
     return { ...usage, sharedDataBytes }
   }
 
-  // Only an admin sees every artifact's metadata and the audit log; a member gets null.
-  async #workspaceAdministration(identity: Identity): Promise<WorkspaceAdministration | null> {
+  // Only an admin sees every artifact's metadata or the audit log; a member gets null.
+  async #workspaceAdministration(identity: Identity, section: 'content' | 'audit'): Promise<WorkspaceAdministration | null> {
     if (identity.membership.role !== 'admin') return null
-    const [artifacts, auditEvents] = await Promise.all([
-      this.#context.gate.listWorkspace(identity),
-      this.#context.repositories.auditLog.listLatest(identity.membership.workspace.workspaceId, AUDIT_EVENTS_SHOWN),
-    ])
+    const artifacts = section === 'content' ? await this.#context.gate.listWorkspace(identity) : []
+    const auditEvents = section === 'audit' ? await this.#context.repositories.auditLog.listLatest(identity.membership.workspace.workspaceId, AUDIT_EVENTS_SHOWN) : []
     const artifactPeople = artifacts.flatMap(({ summary }) => [summary.authorId, summary.removal?.removedBy ?? null])
-    const [artifactNames, auditNames] = await Promise.all([this.#context.people.namesOf(artifactPeople), this.#context.people.namesInAuditEvents(auditEvents)])
+    const [artifactNames, auditNames] = await Promise.all([
+      artifactPeople.length > 0 ? this.#context.people.namesOf(artifactPeople) : Promise.resolve(new Map<string, string>()),
+      auditEvents.length > 0 ? this.#context.people.namesInAuditEvents(auditEvents) : Promise.resolve(new Map<string, string>()),
+    ])
     return { artifacts, auditEvents, names: new Map([...artifactNames, ...auditNames]) }
   }
 
