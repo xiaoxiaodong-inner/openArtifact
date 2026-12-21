@@ -131,17 +131,41 @@ export class PageRoutes {
       this.#context.repositories.workspaces.listRestorable(identity.userId, WorkspaceDeletion.purgeCutoff(Date.now())),
     ])
     const query = PageRoutes.#homeQuery(searchParams, HttpCookies.read(request, HOME_VIEW_COOKIE))
-    const [authorNames, m] = await Promise.all([this.#context.people.namesOf(listing.peopleIds()), this.#context.messages()])
+    const [authorNames, m, fileBytes] = await Promise.all([
+      this.#context.people.namesOf(listing.peopleIds()),
+      this.#context.messages(),
+      query.filter === 'removed' ? this.#context.repositories.artifacts.fileBytesByArtifact(identity.membership.workspace.workspaceId) : Promise.resolve(new Map<string, number>()),
+    ])
     const page = listing.page(m, query, authorNames)
-    const previewUrls = query.view === 'list' ? new Map<string, string>() : await this.#previewUrls(page.artifacts)
+    const { previewUrls, coverUrls } =
+      query.view === 'list' || query.filter === 'removed'
+        ? { previewUrls: new Map<string, string>(), coverUrls: new Map<string, string>() }
+        : await this.#cardMediaUrls(page.artifacts)
     const justRemoved = listing.restorable(searchParams.get('removed'))
-    return HomePage.render({ m, identity, listing, query, page, authorNames, workspaceNames, deletedWorkspaces, previewUrls, justRemoved, usercontentOrigin: this.#settings.usercontentOrigin, now: Date.now() })
+    return HomePage.render({
+      m,
+      identity,
+      listing,
+      query,
+      page,
+      authorNames,
+      workspaceNames,
+      deletedWorkspaces,
+      previewUrls,
+      coverUrls,
+      fileBytes,
+      appOrigin: this.#context.appOrigin,
+      justRemoved,
+      usercontentOrigin: this.#settings.usercontentOrigin,
+      now: Date.now(),
+    })
   }
 
   // The address is typed by people too, so anything it does not recognise falls back to the default.
   static #homeQuery(searchParams: URLSearchParams, savedView: string | null = null): HomeQuery {
     const requested = (name: string) => searchParams.get(name)
     const from = Number(requested('from'))
+    const page = Number(requested('page'))
     const requestedAuthor = requested('author')
     const requestedView = requested('view')
     const view: HomeView = HOME_VIEWS.find(candidate => candidate === requestedView) ?? HOME_VIEWS.find(candidate => candidate === savedView) ?? 'grid'
@@ -154,6 +178,7 @@ export class PageRoutes {
       search: requested('q') ?? '',
       view,
       from: Number.isSafeInteger(from) && from > 0 ? from : 0,
+      page: Number.isSafeInteger(page) && page > 0 ? page : 1,
     }
   }
 
@@ -322,17 +347,23 @@ export class PageRoutes {
     return this.#settingsPage(request, identity, section, isInstanceAdmin)
   }
 
-  // A live preview of each card on the page stands in for a screenshot; the browser loads it as the card nears the screen.
-  async #previewUrls(shownArtifacts: OpenedArtifact[]): Promise<Map<string, string>> {
+  // Signs optional static `_cover.*` image URLs (zero-iframe) or live `?preview` URLs for each visible card on the page.
+  async #cardMediaUrls(shownArtifacts: OpenedArtifact[]): Promise<{ previewUrls: Map<string, string>; coverUrls: Map<string, string> }> {
     const now = Date.now()
-    const previewedArtifacts = shownArtifacts.filter(openedArtifact => openedArtifact.permissions.canView)
-    const previewUrls = await Promise.all(
-      previewedArtifacts.map(async ({ summary }) => {
-        const entryPageUrl = await this.#context.artifactPages.entryPageUrl(summary.artifactId, summary.version, now)
-        return [summary.artifactId, `${entryPageUrl}?preview`] as const
+    const previewUrls = new Map<string, string>()
+    const coverUrls = new Map<string, string>()
+    const viewable = shownArtifacts.filter(openedArtifact => openedArtifact.permissions.canView)
+    await Promise.all(
+      viewable.map(async ({ summary }) => {
+        if (summary.coverPath) {
+          coverUrls.set(summary.artifactId, await this.#context.artifactPages.fileUrl(summary.artifactId, summary.version, summary.coverPath, now))
+        } else {
+          const entryPageUrl = await this.#context.artifactPages.entryPageUrl(summary.artifactId, summary.version, now)
+          previewUrls.set(summary.artifactId, `${entryPageUrl}?preview`)
+        }
       }),
     )
-    return new Map(previewUrls)
+    return { previewUrls, coverUrls }
   }
 
   llmsTxt(): Response {
@@ -429,14 +460,18 @@ export class PageRoutes {
   // Only an admin sees every artifact's metadata or the audit log; a member gets null.
   async #workspaceAdministration(identity: Identity, section: 'content' | 'audit'): Promise<WorkspaceAdministration | null> {
     if (identity.membership.role !== 'admin') return null
-    const artifacts = section === 'content' ? await this.#context.gate.listWorkspace(identity) : []
-    const auditEvents = section === 'audit' ? await this.#context.repositories.auditLog.listLatest(identity.membership.workspace.workspaceId, AUDIT_EVENTS_SHOWN) : []
+    const workspaceId = identity.membership.workspace.workspaceId
+    const [artifacts, fileBytes, auditEvents] = await Promise.all([
+      section === 'content' ? this.#context.gate.listWorkspace(identity) : Promise.resolve([]),
+      section === 'content' ? this.#context.repositories.artifacts.fileBytesByArtifact(workspaceId) : Promise.resolve(new Map<string, number>()),
+      section === 'audit' ? this.#context.repositories.auditLog.listLatest(workspaceId, AUDIT_EVENTS_SHOWN) : Promise.resolve([]),
+    ])
     const artifactPeople = artifacts.flatMap(({ summary }) => [summary.authorId, summary.removal?.removedBy ?? null])
     const [artifactNames, auditNames] = await Promise.all([
       artifactPeople.length > 0 ? this.#context.people.namesOf(artifactPeople) : Promise.resolve(new Map<string, string>()),
       auditEvents.length > 0 ? this.#context.people.namesInAuditEvents(auditEvents) : Promise.resolve(new Map<string, string>()),
     ])
-    return { artifacts, auditEvents, names: new Map([...artifactNames, ...auditNames]) }
+    return { artifacts, fileBytes, auditEvents, names: new Map([...artifactNames, ...auditNames]) }
   }
 
   async #refusal(request: Request, segment: string, openedArtifact: OpenedArtifact, identity: Identity | null): Promise<Response> {

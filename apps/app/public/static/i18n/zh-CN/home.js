@@ -33,10 +33,33 @@ export default {
   removedTable: {
     title: '标题',
     removed: '删除',
+    size: '占用空间',
     kept: '保留',
     actions: '操作',
     restore: '恢复',
     purge: '永久删除',
+    searchPlaceholder: '搜索已删除页面的标题或删除人…',
+    clearSearch: '清除搜索',
+    selectAll: '全选本页',
+    /** @param {string} title */
+    selectRow: title => `选择「${title}」`,
+    batchRestore: '批量恢复',
+    batchPurge: '批量永久删除',
+    clearSelection: '取消选择',
+    /** @param {{ page: number, totalPages: number, total: number }} p */
+    pagination: ({ page, totalPages, total }) => `第 ${page} / ${totalPages} 页 · 共 ${total.toLocaleString('zh-CN')} 个页面`,
+    prevPage: '上一页',
+    nextPage: '下一页',
+  },
+  cardActions: {
+    copyLink: '复制链接',
+    rename: '重命名',
+    /** @param {string} title */
+    more: title => `「${title}」的更多操作`,
+    renameTitle: '重命名页面',
+    renameLabel: '页面标题',
+    renameRequired: '标题不能为空',
+    renameSave: '保存',
   },
   toolbar: {
     label: '筛选和排序',
@@ -66,6 +89,7 @@ export default {
     visibility: '可见范围',
     comments: '评论',
     updated: '更新',
+    actions: '操作',
   },
   /** @param {number} count */
   loadMore: count => `加载更多（还有 ${count} 个）`,

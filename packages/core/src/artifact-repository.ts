@@ -63,6 +63,9 @@ export interface CreatedArtifact {
   version: number
 }
 
+/** Reserved file paths in an artifact version recognized as an optional static cover thumbnail. */
+export const COVER_IMAGE_PATHS = ['_cover.webp', '_cover.png', '_cover.jpg', '_cover.jpeg', '_cover.svg'] as const
+
 export interface ArtifactSummary {
   artifactId: string
   /** Names the artifact in its address; see ArtifactPath. */
@@ -85,6 +88,30 @@ export interface ArtifactSummary {
   currentVersionAt: number
   /** What the author wrote to go before the link when it is shared on X; null leaves it to the title and summary. */
   shareText: string | null
+  /** Optional static cover file path in the current version (e.g. `_cover.webp`); null falls back to live preview. */
+  coverPath?: string | null
+}
+
+/** SQL-backed query parameters for searching and paging artifacts within a workspace. */
+export interface ArtifactWorkspaceSearch {
+  search?: string
+  authorId?: string | null
+  /** Empty string matches web-published artifacts (published_via IS NULL); null/undefined matches any source. */
+  agent?: string | null
+  visibility?: ArtifactVisibility | null
+  removed?: boolean
+  sort?: 'updated' | 'title'
+  /** When set, pre-filters active rows to those potentially visible to this user (still verified through ArtifactAccess). */
+  visibleToUserId?: string | null
+  /** When set with `removed: true`, restricts removed rows to those restorable by this caller (still verified through ArtifactAccess). */
+  restorableBy?: { userId: string; isAdmin: boolean; purgeCutoff: number } | null
+  limit: number
+  offset: number
+}
+
+export interface ArtifactSearchPage {
+  items: ArtifactSummary[]
+  total: number
 }
 
 export interface ArtifactVersionRecord {
@@ -145,8 +172,14 @@ export interface ArtifactRepository extends ArtifactFileSource {
   findSummaryByShortId(shortId: string): Promise<ArtifactSummary | null>
   /** Every artifact of the workspace, removed ones included, most recently updated first. */
   listRecentlyUpdated(workspaceId: string): Promise<ArtifactSummary[]>
+  /** Searches and pages artifacts within a workspace in storage, returning matching items and total count. */
+  searchWorkspace(workspaceId: string, query: ArtifactWorkspaceSearch): Promise<ArtifactSearchPage>
   /** The active artifacts granted to the user one by one, in every workspace, most recently updated first. */
   listGrantedTo(userId: string): Promise<ArtifactSummary[]>
+  /** Searches active artifacts granted to the user across every workspace, bounded by `limit`. */
+  searchGrantedTo(userId: string, search: string, limit: number): Promise<ArtifactSummary[]>
+  /** Total stored file bytes across all versions for each artifact in the workspace. */
+  fileBytesByArtifact(workspaceId: string): Promise<Map<string, number>>
   /** The author's active artifacts they put on their personal page, in every workspace, most recently updated first. */
   listListedBy(authorId: string): Promise<ArtifactSummary[]>
   /** null goes back to the page's opening words. */

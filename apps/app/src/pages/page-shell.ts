@@ -115,7 +115,7 @@ ${options.description ? html`<meta name="twitter:description" content="${options
       "default-src 'self'",
       "script-src 'self'",
       "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data:",
+      frameOrigin ? `img-src 'self' data: ${frameOrigin}` : "img-src 'self' data:",
       "connect-src 'self'",
       `frame-src ${frameOrigin ?? "'none'"}`,
       "object-src 'none'",

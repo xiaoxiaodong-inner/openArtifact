@@ -1,4 +1,4 @@
-import { api, m, readJsonData, removalText, renderServerTimes, restoreArtifact, userMessageOf } from './common.js'
+import { api, confirmArtifactRemoval, m, readJsonData, removalText, removeArtifact, renderServerTimes, restoreArtifact, userMessageOf } from './common.js'
 
 const homeConfig = readJsonData('home-config')
 
@@ -60,12 +60,209 @@ async function purgeFromList(purgeButton) {
   }
 }
 
-function showOneFewerRemoved() {
+function adjustRemovedCount(delta) {
   const removedCount = document.querySelector('[data-removed-count] .xxd-badge')
   if (!removedCount) return
-  const remaining = Math.max(0, Number(removedCount.textContent) - 1)
+  const remaining = Math.max(0, Number(removedCount.textContent) + delta)
   removedCount.textContent = remaining > 0 ? String(remaining) : ''
   removedCount.title = m.client.home.artifactCount(remaining)
+}
+
+function showOneFewerRemoved() {
+  adjustRemovedCount(-1)
+}
+
+async function copyArtifactLink(button) {
+  const url = button.dataset.copyArtifactUrl
+  if (!url) return
+  const absolute = url.startsWith('http://') || url.startsWith('https://') ? url : `${location.origin}${url}`
+  button.closest('[popover]')?.hidePopover?.()
+  try {
+    await navigator.clipboard.writeText(absolute)
+    Xxd.toast(m.client.home.linkCopied, { tone: 'success' })
+  } catch {
+    Xxd.toast(m.client.home.copyFailed, { tone: 'danger' })
+  }
+}
+
+function wireRenameDialog() {
+  const dialog = document.getElementById('rename-artifact-dialog')
+  const form = document.getElementById('rename-artifact-form')
+  const input = document.getElementById('rename-artifact-input')
+  if (!dialog || !form || !input) return () => {}
+  let targetId = null
+  const close = () => Xxd.closeDialog(dialog)
+  for (const closer of dialog.querySelectorAll('[data-close-rename]')) closer.addEventListener('click', close)
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault()
+    if (!targetId) return
+    const nextTitle = input.value.trim()
+    if (nextTitle === '') {
+      Xxd.setFieldError(input, input.dataset.errorRequired)
+      input.focus()
+      return
+    }
+    Xxd.setFieldError(input, '')
+    const submitButton = form.querySelector('[type="submit"]')
+    try {
+      const updated = await Xxd.runBusy(submitButton, () =>
+        api(`/api/artifacts/${encodeURIComponent(targetId)}`, { method: 'PATCH', body: { title: nextTitle } }),
+      )
+      const nextUrl = updated.url
+      const nextPath = nextUrl ? new URL(nextUrl).pathname : null
+      for (const card of document.querySelectorAll(`[data-artifact-card="${CSS.escape(targetId)}"]`)) {
+        card.dataset.artifactTitle = updated.title
+        const titleEl = card.querySelector('.artifact-card__title, .artifact-list__title')
+        if (titleEl) {
+          titleEl.textContent = updated.title
+          titleEl.title = updated.title
+        }
+        if (nextPath) {
+          const link = card.querySelector('[data-artifact-link]')
+          if (link) link.setAttribute('href', nextPath)
+        }
+        if (nextUrl) {
+          for (const copyBtn of card.querySelectorAll('[data-copy-artifact-url]')) copyBtn.dataset.copyArtifactUrl = nextUrl
+        }
+        for (const actionBtn of card.querySelectorAll('[data-rename-artifact], [data-remove-artifact]')) actionBtn.dataset.title = updated.title
+        const moreBtn = card.querySelector('[data-xxd-menu]')
+        if (moreBtn) {
+          const nextMoreLabel = m.home.cardActions.more(updated.title)
+          moreBtn.setAttribute('aria-label', nextMoreLabel)
+          moreBtn.title = nextMoreLabel
+        }
+      }
+      close()
+      Xxd.toast(m.client.home.renamed(updated.title), { tone: 'success' })
+    } catch (error) {
+      Xxd.setFieldError(input, error.field === 'title' ? userMessageOf(error) : m.client.home.renameFailed(userMessageOf(error)))
+      input.focus()
+    }
+  })
+
+  return (artifactId, currentTitle) => {
+    targetId = artifactId
+    input.value = currentTitle
+    Xxd.setFieldError(input, '')
+    Xxd.openDialog(dialog)
+    requestAnimationFrame(() => {
+      input.focus()
+      input.select()
+    })
+  }
+}
+
+async function removeFromHome(removeButton) {
+  const artifactId = removeButton.dataset.removeArtifact
+  const title = removeButton.dataset.title ?? ''
+  const takesDown = 'takesDown' in removeButton.dataset
+  removeButton.closest('[popover]')?.hidePopover?.()
+  if (!(await confirmArtifactRemoval(title, takesDown))) return
+  try {
+    await removeArtifact(artifactId)
+    document.querySelector(`[data-artifact-card="${CSS.escape(artifactId)}"]`)?.remove()
+    adjustRemovedCount(1)
+    const countEl = document.querySelector('.home-header .home-count')
+    if (countEl) {
+      const nextCount = Math.max(0, Number(countEl.textContent) - 1)
+      countEl.textContent = String(nextCount)
+    }
+    Xxd.toast(removalText(takesDown).done(title), {
+      tone: 'success',
+      action: { label: m.client.home.undo, onClick: () => undoRemoval({ artifactId, title, removedAsAdmin: takesDown }) },
+    })
+  } catch (error) {
+    Xxd.toast(removalText(takesDown).failed(userMessageOf(error)), { tone: 'danger' })
+  }
+}
+
+function wireRemovedBatchBar() {
+  const table = document.getElementById('removed-table')
+  const selectAll = document.getElementById('removed-select-all')
+  const batchBar = document.getElementById('removed-batch-bar')
+  if (!table || !batchBar) return () => {}
+  const countEl = batchBar.querySelector('[data-removed-batch-count]')
+  const batchRestoreBtn = batchBar.querySelector('[data-batch-restore-removed]')
+  const batchPurgeBtn = batchBar.querySelector('[data-batch-purge-removed]')
+  const batchClearBtn = batchBar.querySelector('[data-removed-batch-clear]')
+  const allBoxes = () => [...table.querySelectorAll('[data-removed-select]')]
+  const checkedBoxes = () => [...table.querySelectorAll('[data-removed-select]:checked')]
+
+  const sync = () => {
+    const all = allBoxes()
+    const checked = checkedBoxes()
+    if (selectAll) {
+      selectAll.checked = all.length > 0 && checked.length === all.length
+      selectAll.indeterminate = checked.length > 0 && checked.length < all.length
+    }
+    batchBar.hidden = checked.length === 0
+    if (countEl) countEl.textContent = m.client.home.selectedCount(checked.length)
+  }
+
+  selectAll?.addEventListener('change', () => {
+    for (const box of allBoxes()) box.checked = selectAll.checked
+    sync()
+  })
+  table.addEventListener('change', event => {
+    if (event.target.closest('[data-removed-select]')) sync()
+  })
+  batchClearBtn?.addEventListener('click', () => {
+    for (const box of allBoxes()) box.checked = false
+    sync()
+  })
+  batchRestoreBtn?.addEventListener('click', async () => {
+    const targets = checkedBoxes()
+    if (targets.length === 0) return
+    let succeeded = 0
+    let failed = 0
+    await Xxd.runBusy(batchRestoreBtn, async () => {
+      for (const box of targets) {
+        try {
+          await restoreArtifact(box.dataset.removedSelect)
+          box.closest('tr')?.remove()
+          showOneFewerRemoved()
+          succeeded++
+        } catch {
+          failed++
+        }
+      }
+    })
+    sync()
+    if (failed === 0) Xxd.toast(m.client.home.batchRestored(succeeded), { tone: 'success' })
+    else Xxd.toast(m.client.home.batchPartial({ succeeded, failed }), { tone: 'warning' })
+  })
+  batchPurgeBtn?.addEventListener('click', async () => {
+    const targets = checkedBoxes()
+    if (targets.length === 0) return
+    const confirmed = await Xxd.confirmDialog({
+      title: m.client.home.batchPurgeTitle(targets.length),
+      message: m.client.home.batchPurgeMessage,
+      confirmLabel: m.client.home.batchPurgeConfirm,
+      cancelLabel: m.client.dialog.cancel,
+      closeLabel: m.client.dialog.close,
+      tone: 'danger',
+    })
+    if (!confirmed) return
+    let succeeded = 0
+    let failed = 0
+    await Xxd.runBusy(batchPurgeBtn, async () => {
+      for (const box of targets) {
+        try {
+          await api(`/api/artifacts/${encodeURIComponent(box.dataset.removedSelect)}/purge`, { method: 'POST' })
+          box.closest('tr')?.remove()
+          showOneFewerRemoved()
+          succeeded++
+        } catch {
+          failed++
+        }
+      }
+    })
+    sync()
+    if (failed === 0) Xxd.toast(m.client.home.batchPurged(succeeded), { tone: 'success' })
+    else Xxd.toast(m.client.home.batchPartial({ succeeded, failed }), { tone: 'warning' })
+  })
+  return sync
 }
 
 const MAX_CONCURRENT_PREVIEWS = 4
@@ -266,12 +463,36 @@ class MoreCards {
 }
 
 if (homeConfig?.justRemoved) offerUndo(homeConfig.justRemoved)
+const openRenameDialog = wireRenameDialog()
+const syncRemovedBatch = wireRemovedBatchBar()
 // Delegated, because more cards and rows arrive after the page loads.
 document.addEventListener('click', event => {
+  const copyButton = event.target.closest('[data-copy-artifact-url]')
+  if (copyButton) {
+    event.preventDefault()
+    event.stopPropagation()
+    copyArtifactLink(copyButton)
+    return
+  }
+  const renameButton = event.target.closest('[data-rename-artifact]')
+  if (renameButton) {
+    event.preventDefault()
+    event.stopPropagation()
+    renameButton.closest('[popover]')?.hidePopover?.()
+    openRenameDialog(renameButton.dataset.renameArtifact, renameButton.dataset.title ?? '')
+    return
+  }
+  const removeButton = event.target.closest('[data-remove-artifact]')
+  if (removeButton) {
+    event.preventDefault()
+    event.stopPropagation()
+    removeFromHome(removeButton)
+    return
+  }
   const restoreButton = event.target.closest('[data-restore-artifact]')
-  if (restoreButton) restoreFromList(restoreButton)
+  if (restoreButton) restoreFromList(restoreButton).then(syncRemovedBatch)
   const purgeButton = event.target.closest('[data-purge-artifact]')
-  if (purgeButton) purgeFromList(purgeButton)
+  if (purgeButton) purgeFromList(purgeButton).then(syncRemovedBatch)
   const viewChoice = event.target.closest('[data-view-choice]')
   if (viewChoice) {
     document.cookie = `oa_home_view=${encodeURIComponent(viewChoice.dataset.viewChoice)}; path=/; max-age=31536000; SameSite=Lax`

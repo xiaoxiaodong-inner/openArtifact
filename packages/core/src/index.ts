@@ -7,15 +7,18 @@ export { ArtifactPath, ArtifactSlug, ShortId } from './artifact-address.ts'
 export type { AddressedArtifact, ArtifactPage, ArtifactReference } from './artifact-address.ts'
 export { ArtifactAccess } from './artifact-access.ts'
 export type { ArtifactPermission, ArtifactPermissions, ArtifactViewer, ShareReadiness } from './artifact-access.ts'
+export { COVER_IMAGE_PATHS } from './artifact-repository.ts'
 export type {
   ArtifactFile,
   ArtifactFileSource,
   ArtifactRepository,
+  ArtifactSearchPage,
   ArtifactSharing,
   ArtifactSummary,
   ArtifactVersionContent,
   ArtifactVersionRecord,
   ArtifactVisibility,
+  ArtifactWorkspaceSearch,
   CreatedArtifact,
   NewArtifact,
   Publication,

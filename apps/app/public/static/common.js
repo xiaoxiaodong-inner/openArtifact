@@ -258,13 +258,19 @@ class NotificationBell {
 
 const MODIFIER_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
 
+const SEARCH_PALETTE_LIMIT = 25
+const SEARCH_DEBOUNCE_MS = 150
+
 /**
- * Search from anywhere: ⌘K, or the search button in a top bar, opens a palette of the pages the person can see and
- * the places they can go. Typed words narrow it; Enter opens the first match.
+ * Search from anywhere: ⌘K, or the search button in a top bar, opens a palette backed by server-side SQL search
+ * (merging current workspace + cross-workspace shared pages) so 1,000+ page workspaces stay instant.
  */
 class SearchPalette {
-  #pages = null
+  #recentPages = null
+  #pages = []
   #palette = null
+  #debounceTimer = null
+  #requestSeq = 0
 
   constructor() {
     for (const key of document.querySelectorAll('[data-search-key]')) key.textContent = `${MODIFIER_KEY} ${key.textContent}`
@@ -279,38 +285,72 @@ class SearchPalette {
   async open() {
     if (this.#palette?.isConnected) return
     const search = m.shell.search
-    const palette = Xxd.openCommandPalette({ items: this.#items(), placeholder: search.placeholder, empty: search.empty, loading: this.#pages === null, loadingLabel: search.loading })
+    const hasRecent = this.#recentPages !== null
+    this.#pages = hasRecent ? this.#recentPages : []
+    const palette = Xxd.openCommandPalette({
+      items: this.#items(''),
+      placeholder: search.placeholder,
+      empty: search.empty,
+      loading: !hasRecent,
+      loadingLabel: search.loading,
+    })
     this.#palette = palette
     const input = palette.querySelector('input')
-    input.addEventListener('input', () => palette.setItems(this.#items(input.value.trim())))
-    if (this.#pages !== null) return
+    input.addEventListener('input', () => this.#scheduleQuery(palette, input.value.trim()))
+    // Always refresh the recent list on open so in-place renames/removals on the current page are reflected immediately.
+    await this.#fetch(palette, '', true)
+  }
+
+  #scheduleQuery(palette, searchText) {
+    clearTimeout(this.#debounceTimer)
+    if (searchText === '' && this.#recentPages !== null) {
+      this.#requestSeq++
+      this.#pages = this.#recentPages
+      palette.setItems(this.#items(''))
+      return
+    }
+    // Keep places + listAll responsive immediately while the server query is in flight.
+    palette.setItems(this.#items(searchText))
+    this.#debounceTimer = setTimeout(() => { this.#fetch(palette, searchText, false) }, SEARCH_DEBOUNCE_MS)
+  }
+
+  async #fetch(palette, searchText, cacheRecent) {
+    const seq = ++this.#requestSeq
+    const params = new URLSearchParams({ includeShared: 'true', limit: String(SEARCH_PALETTE_LIMIT) })
+    if (searchText !== '') params.set('q', searchText)
     try {
-      this.#pages = (await api('/api/artifacts')).artifacts
+      const { artifacts } = await api(`/api/artifacts?${params.toString()}`)
+      if (seq !== this.#requestSeq || !palette.isConnected) return
+      this.#pages = artifacts ?? []
+      if (cacheRecent && searchText === '') this.#recentPages = this.#pages
     } catch (error) {
-      console.error(new Error('could not list the pages to search', { cause: error }))
+      if (seq !== this.#requestSeq || !palette.isConnected) return
+      console.error(new Error('could not search pages', { cause: error }))
       this.#pages = []
     }
-    palette.setItems(this.#items(input.value.trim()))
+    palette.setItems(this.#items(searchText))
   }
 
   #items(searchText = '') {
     const search = m.shell.search
     const go = path => () => { location.href = path }
-    const pages = (this.#pages ?? []).map(page => ({
+    const pages = this.#pages.map(page => ({
       id: page.artifactId,
       label: page.title,
-      hint: [page.author?.name, page.publishedVia].filter(Boolean).join(' · '),
+      hint: [page.author?.name, page.publishedVia, page.workspaceName].filter(Boolean).join(' · '),
+      keywords: [searchText, page.author?.name, page.publishedVia, page.workspaceName].filter(Boolean).join(' '),
       group: search.pages,
       run: go(new URL(page.url).pathname),
     }))
     const places = [
       { label: m.home.filters.all, path: '/' },
+      { label: m.home.filters.shared, path: '/?filter=shared' },
       { label: m.home.filters.waiting_for_me, path: '/?filter=waiting_for_me' },
       { label: m.shell.myPage, path: '/@me' },
       ...Object.entries(m.settings.sections).map(([section, label]) => ({ label, path: `/settings/${section}` })),
     ].map(place => ({ id: place.path, label: place.label, group: search.goTo, run: go(place.path) }))
     // The whole list on the home page, for a search with more matches than a palette should hold.
-    const listAll = searchText === '' ? [] : [{ id: 'list-all', label: search.listAll(searchText), group: search.goTo, run: go(`/?q=${encodeURIComponent(searchText)}`) }]
+    const listAll = searchText === '' ? [] : [{ id: 'list-all', label: search.listAll(searchText), keywords: searchText, group: search.goTo, run: go(`/?q=${encodeURIComponent(searchText)}`) }]
     return [...pages, ...places, ...listAll]
   }
 }

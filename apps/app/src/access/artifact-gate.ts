@@ -1,10 +1,12 @@
 import {
   ArtifactAccess,
+  ArtifactRemoval,
   type ArtifactPermission,
   type ArtifactPermissions,
   type ArtifactReference,
   type ArtifactSummary,
   type ArtifactViewer,
+  type ArtifactVisibility,
   type ShareReadiness,
   type SigningKey,
 } from '@open-artifact/core'
@@ -117,6 +119,66 @@ export class ArtifactGate {
     ])
     const grantRoleByArtifact = new Map(grantsOfUser.map(grant => [grant.artifactId, grant.role]))
     return Promise.all(summaries.map(summary => this.#opened(summary, identity, grantRoleByArtifact.get(summary.artifactId) ?? null, false)))
+  }
+
+  /**
+   * SQL-backed search and pagination across visible artifacts of the current workspace, optionally merged with
+   * active artifacts granted to the user from other workspaces (used by ⌘K and paginated API callers).
+   */
+  async searchVisible(
+    identity: Identity,
+    query: {
+      search: string
+      authorId?: string | null
+      agent?: string | null
+      visibility?: ArtifactVisibility | null
+      removed?: boolean
+      sort?: 'updated' | 'title'
+      includeShared?: boolean
+      limit: number
+      offset: number
+    },
+  ): Promise<{ items: OpenedArtifact[]; total: number; hasMore: boolean }> {
+    const workspaceId = identity.membership.workspace.workspaceId
+    const isAdmin = identity.membership.role === 'admin'
+    const [workspacePage, sharedSummaries, grantsOfUser] = await Promise.all([
+      this.#repositories.artifacts.searchWorkspace(workspaceId, {
+        search: query.search,
+        authorId: query.authorId ?? null,
+        agent: query.agent ?? null,
+        visibility: query.visibility ?? null,
+        removed: query.removed ?? false,
+        sort: query.sort ?? 'updated',
+        visibleToUserId: query.removed ? null : identity.userId,
+        restorableBy: query.removed ? { userId: identity.userId, isAdmin, purgeCutoff: ArtifactRemoval.purgeCutoff(this.#now) } : null,
+        limit: query.limit,
+        offset: query.offset,
+      }),
+      query.includeShared && !query.removed
+        ? this.#repositories.artifacts.searchGrantedTo(identity.userId, query.search, query.limit)
+        : Promise.resolve([]),
+      this.#repositories.artifactAccess.listGrantsOfUser(identity.userId),
+    ])
+    const grantRoleByArtifact = new Map(grantsOfUser.map(grant => [grant.artifactId, grant.role]))
+    const permissionCheck = query.removed ? 'canRestore' : 'canView'
+    const openedWorkspace = (
+      await Promise.all(workspacePage.items.map(summary => this.#opened(summary, identity, grantRoleByArtifact.get(summary.artifactId) ?? null, false)))
+    ).filter(opened => opened.permissions[permissionCheck])
+    if (!query.includeShared || sharedSummaries.length === 0) {
+      return { items: openedWorkspace, total: workspacePage.total, hasMore: query.offset + workspacePage.items.length < workspacePage.total }
+    }
+    const seen = new Set(openedWorkspace.map(item => item.summary.artifactId))
+    const extraSharedSummaries = sharedSummaries.filter(summary => summary.workspaceId !== workspaceId && !seen.has(summary.artifactId))
+    const openedShared = (
+      await Promise.all(extraSharedSummaries.map(summary => this.#opened(summary, identity, grantRoleByArtifact.get(summary.artifactId) ?? null, false)))
+    ).filter(opened => opened.permissions.canView)
+    const compare =
+      query.sort === 'title'
+        ? (left: OpenedArtifact, right: OpenedArtifact) => left.summary.title.localeCompare(right.summary.title) || right.summary.updatedAt - left.summary.updatedAt
+        : (left: OpenedArtifact, right: OpenedArtifact) => right.summary.updatedAt - left.summary.updatedAt
+    const combined = [...openedWorkspace, ...openedShared].sort(compare).slice(0, query.limit)
+    const total = workspacePage.total + openedShared.length
+    return { items: combined, total, hasMore: query.offset + combined.length < total }
   }
 
   /** The artifacts granted to the identity one by one that it may view, from every workspace. */
