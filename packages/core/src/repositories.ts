@@ -4,6 +4,7 @@ import type { ArtifactAccessRepository } from './artifact-access-repository.ts'
 import type { ArtifactRepository } from './artifact-repository.ts'
 import type { AuditLog } from './audit-log.ts'
 import type { CommentRepository } from './comment-repository.ts'
+import type { DirectUploads } from './direct-uploads.ts'
 import type { DeploymentSettingsRepository } from './deployment-settings.ts'
 import type { NotificationRepository } from './notification-repository.ts'
 import type { ProfileRepository } from './profile-repository.ts'
@@ -18,6 +19,7 @@ import type { UserDirectory, WorkspaceRepository } from './workspace-repository.
 /** Every store the app reads and writes, so one storage adapter can supply them all. */
 export interface Repositories {
   artifacts: ArtifactRepository
+  directUploads: DirectUploads
   artifactAccess: ArtifactAccessRepository
   comments: CommentRepository
   notifications: NotificationRepository

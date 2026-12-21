@@ -154,6 +154,7 @@ ${AgentConnectSection.#guidePack(m, model.guideFiles)}
       { clientId: 'codex', name: 'Codex', placement: placements.codex, snippet: [`[mcp_servers.open-artifact]\nurl = "${mcpUrl}"\nhttp_headers = { Authorization = "Bearer `, TOKEN_SLOT, '" }'] },
       { clientId: 'cursor', name: 'Cursor', placement: placements.cursor, snippet: mcpServersJson('url') },
       { clientId: 'gemini-cli', name: 'Gemini CLI', placement: placements['gemini-cli'], snippet: mcpServersJson('httpUrl') },
+      { clientId: 'cli', name: 'oa CLI', placement: placements.cli, snippet: [`export OA_ORIGIN="${appOrigin}"\noa publish report.html --title "${sampleTitle}" --slug connection-test`] },
       {
         clientId: 'http',
         name: otherClient,

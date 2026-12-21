@@ -4,7 +4,8 @@
   "packageManager": "pnpm@9.14.2",
   "scripts": {
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test",
+    "test": "node --test cli/test/*.test.mjs && pnpm -r test",
+    "bench:publish": "pnpm --filter @open-artifact/app exec vitest run --config vitest.publish.config.ts --reporter=verbose --silent=false",
     "check:storage-boundary": "node scripts/check-storage-boundary.mjs",
     "check:no-hardcoded-cjk": "node scripts/check-no-hardcoded-cjk.mjs",
     "check": "pnpm check:storage-boundary && pnpm check:no-hardcoded-cjk && pnpm typecheck && pnpm test",

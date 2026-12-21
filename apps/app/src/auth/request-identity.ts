@@ -39,6 +39,7 @@ export interface Identity {
   agentClient: string | null
   /** What the token behind the request may do; null for a person in the browser, who may do everything. */
   tokenScope: AccessTokenScope | null
+  tokenId?: string
   /** The interface language the person chose; null until they choose one. */
   locale: Locale | null
   /** Whether this person may manage deployment-wide settings. */
@@ -108,7 +109,7 @@ export class RequestIdentity {
     const tokenMembership = memberships.find(membership => membership.workspace.workspaceId === accessToken.workspaceId)
     if (!profile || !tokenMembership) return this.#refuseToken('token_invalid')
     // A token acts only in the workspace it was created for, even when its owner belongs to others.
-    return { userId: profile.userId, name: People.displayName(profile), hasChosenName: People.hasChosenName(profile), email: profile.email, membership: tokenMembership, memberships: [tokenMembership], agentClient: this.#agentClient(), tokenScope: accessToken.scope, locale: profile.locale }
+    return { userId: profile.userId, name: People.displayName(profile), hasChosenName: People.hasChosenName(profile), email: profile.email, membership: tokenMembership, memberships: [tokenMembership], agentClient: this.#agentClient(), tokenScope: accessToken.scope, tokenId: accessToken.tokenId, locale: profile.locale }
   }
 
   #refuseToken(refusal: TokenRefusal): null {

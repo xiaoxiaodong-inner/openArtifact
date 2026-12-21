@@ -1,6 +1,6 @@
 import { HttpError } from '../http-error.ts'
 
-const MAX_BODY_BYTES = 25 * 1024 * 1024
+export const MAX_BODY_BYTES = 25 * 1024 * 1024
 
 /** Reads and checks the fields of a JSON request body. */
 export class JsonBody {

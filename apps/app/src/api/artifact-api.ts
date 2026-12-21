@@ -6,6 +6,9 @@ import { MAX_POST_WEIGHT, postWeight } from '../../public/static/share-text.js'
 import { ShareCard } from '../share/share-card.ts'
 import type { ApiContext } from './api-context.ts'
 import { ArtifactFileJson } from './artifact-file-json.ts'
+import { applyPatch } from './artifact-patch.ts'
+import { readFiles } from './artifact-read.ts'
+import { PublishTiming } from './publish-timing.ts'
 import { JsonBody } from './json-body.ts'
 import { PageExcerpt } from './page-excerpt.ts'
 import { PublicLinkExpiry } from './public-link-expiry.ts'
@@ -30,7 +33,8 @@ export class ArtifactApi {
     this.#context = context
   }
 
-  async create(request: Request): Promise<Response> {
+  async create(request: Request, uploaded?: ArtifactFile[]): Promise<Response> {
+    const timing = new PublishTiming()
     const identity = await this.#context.requireIdentity()
     const requestBody = await JsonBody.of(request)
     const title = requestBody.text('title', MAX_TITLE_LENGTH)
@@ -39,14 +43,17 @@ export class ArtifactApi {
     const workspaceGrantRole = requestBody.oneOf('workspaceGrantRole', GRANT_ROLES, 'commenter')
     const listed = ArtifactApi.#listedOnCreate(requestBody, identity, visibility)
     const publicLinkExpiry = PublicLinkExpiry.of(requestBody, identity, { visibilityBefore: null, visibilityAfter: visibility, savedExpiresAt: null, listedAfter: listed }, Date.now())
-    const files = ArtifactFileJson.filesFrom(requestBody.raw('files'))
+    const files = uploaded ?? ArtifactFileJson.filesFrom(requestBody.raw('files'))
     const workspaceId = identity.membership.workspace.workspaceId
     const note = requestBody.optionalText('note', MAX_NOTE_LENGTH)
     const summary = requestBody.optionalText('summary', MAX_SUMMARY_LENGTH)
     const shareText = ArtifactApi.#shareTextFrom(requestBody)
+    timing.mark('input')
     const { slug, createdArtifact } = await this.#context.publishLimits.publishWithin({ publisherId: identity.userId, workspaceId, files, newArtifact: true }, async () => {
+      timing.mark('limits')
       const [englishTitle, excerpt] = await Promise.all([this.#englishTitle('', requestedSlug, title), PageExcerpt.of(files)])
       const slug = ArtifactSlug.forNewArtifact(requestedSlug, title, englishTitle)
+      timing.mark('prepare')
       const createdArtifact = await this.#context.repositories.artifacts.create({
         workspaceId,
         authorId: identity.userId,
@@ -65,6 +72,7 @@ export class ArtifactApi {
       })
       return { slug, createdArtifact }
     })
+    timing.mark('write')
     const createdSummary = { artifactId: createdArtifact.artifactId, shortId: createdArtifact.shortId, slug, title, authorId: identity.userId }
     if (listed) await this.#context.personalPages.claim(identity.userId)
     if (publicLinkExpiry.agentDefaultExpiresAt !== null) {
@@ -72,7 +80,7 @@ export class ArtifactApi {
     }
     const share = await this.#shareJson(createdArtifact.artifactId, identity, request)
     const createdJson = { ...createdArtifact, slug, url: this.#context.artifactUrl(createdSummary), visibility, workspaceGrantRole, publicLinkExpiresAt: publicLinkExpiry.expiresAt, listed, share }
-    return Response.json(createdJson, { status: 201 })
+    return timing.finish(Response.json(createdJson, { status: 201 }))
   }
 
   // Listing puts the page in front of strangers, so it takes the same full-access token as changing sharing later.
@@ -149,47 +157,90 @@ export class ArtifactApi {
     return this.#listResponse(await this.#context.gate.listWorkspace(identity))
   }
 
-  async read(request: Request, artifactId: string): Promise<Response> {
+  async read(request: Request, artifactId: string, inspect = false): Promise<Response> {
     const identity = await this.#context.identity()
     const openedArtifact = await this.#context.gate.require(artifactId, identity, request, 'canView', 'view this artifact')
-    const requestedVersion = new URL(request.url).searchParams.get('version')
+    const params = new URL(request.url).searchParams
+    const requestedVersion = params.get('version')
     const version = requestedVersion === null ? openedArtifact.summary.version : Number(requestedVersion)
     const readsOlderVersion = version !== openedArtifact.summary.version
     if (readsOlderVersion) ArtifactGate.demand(openedArtifact, identity, 'canSeeVersions', 'read older versions of this artifact')
-    const versionContent = await this.#context.repositories.artifacts.readVersion(artifactId, version)
-    if (!versionContent) throw HttpError.notFound(`version ${requestedVersion} of artifact ${artifactId}`)
+    if (!ArtifactGate.hasVersion(openedArtifact, version)) throw HttpError.notFound(`version ${requestedVersion} of artifact ${artifactId}`)
+    const repository = this.#context.repositories.artifacts
+    const files = inspect ? await repository.listVersionFiles(artifactId, version) : await readFiles(repository, artifactId, version, params)
+    if (!files.length) throw HttpError.notFound(`version ${version} of artifact ${artifactId}`)
     const names = await this.#namesOf([openedArtifact])
-    return Response.json({ ...this.#summaryJson(openedArtifact, names), version, files: versionContent.files.map(file => ArtifactFileJson.toJson(file)) })
+    return Response.json({ ...this.#summaryJson(openedArtifact, names), version, files })
   }
 
-  async update(request: Request, artifactId: string): Promise<Response> {
+  async patch(request: Request, artifactId: string): Promise<Response> {
+    const timing = new PublishTiming()
+    const identity = await this.#context.requireIdentity()
+    const { summary } = await this.#context.gate.require(artifactId, identity, request, 'canEdit', 'publish a new version of this artifact')
+    const body = await JsonBody.of(request)
+    const baseVersion = body.positiveInteger('baseVersion', 'pass the version you read')
+    if (body.has('force')) throw HttpError.badRequest('patch does not support force')
+    const note = body.optionalText('note', MAX_NOTE_LENGTH)
+    timing.mark('input')
+    if (summary.version !== baseVersion) return ArtifactApi.versionConflict(summary.version)
+    const base = await this.#context.repositories.artifacts.readVersion(artifactId, baseVersion)
+    if (!base) throw HttpError.notFound(`version ${baseVersion} of artifact ${artifactId}`)
+    const files = applyPatch(base.files, body)
+    timing.mark('patch')
+    const result = await this.#saveVersion(identity, summary, baseVersion, files, note, timing)
+    if (result.status === 'conflict') return ArtifactApi.versionConflict(result.currentVersion)
+    return timing.finish(await this.#publishResponse(request, identity, summary, result))
+  }
+
+  static versionConflict(currentVersion: number): Response {
+    return Response.json({
+      code: 'version_conflict' satisfies ErrorCode,
+      currentVersion,
+      error: 'Read the affected paths at currentVersion and reapply your change with that baseVersion.',
+    }, { status: 409 })
+  }
+
+  async update(request: Request, artifactId: string, uploaded?: { files: ArtifactFile[]; baseVersion: number }): Promise<Response> {
+    const timing = new PublishTiming()
     const identity = await this.#context.requireIdentity()
     const openedArtifact = await this.#context.gate.require(artifactId, identity, request, 'canEdit', 'publish a new version of this artifact')
     const requestBody = await JsonBody.of(request)
-    const files = ArtifactFileJson.filesFrom(requestBody.raw('files'))
+    const files = uploaded?.files ?? ArtifactFileJson.filesFrom(requestBody.raw('files'))
     const newName = { title: requestBody.optionalText('title', MAX_TITLE_LENGTH), slug: requestBody.optionalText('slug', MAX_SLUG_INPUT_LENGTH) }
     const newSummary = requestBody.optionalText('summary', MAX_SUMMARY_LENGTH)
     const newShareText = requestBody.has('shareText') ? { shareText: ArtifactApi.#shareTextFrom(requestBody) } : null
-    const baseVersion = requestBody.boolean('force', false) ? openedArtifact.summary.version : requestBody.positiveInteger('baseVersion', BASE_VERSION_HINT)
+    const baseVersion = uploaded?.baseVersion ?? (requestBody.boolean('force', false) ? openedArtifact.summary.version : requestBody.positiveInteger('baseVersion', BASE_VERSION_HINT))
     const note = requestBody.optionalText('note', MAX_NOTE_LENGTH)
-    const publishResult = await this.#context.publishLimits.publishWithin(
-      { publisherId: identity.userId, workspaceId: openedArtifact.summary.workspaceId, files, newArtifact: false },
-      async () =>
-        this.#context.repositories.artifacts.publishOnTopOf(artifactId, baseVersion, {
-          authorId: identity.userId,
-          publishedVia: identity.agentClient,
-          origin: { kind: 'published' },
-          note,
-          excerpt: await PageExcerpt.of(files),
-          files,
-        }),
-      ArtifactApi.#counts,
-    )
+    timing.mark('input')
+    const publishResult = await this.#saveVersion(identity, openedArtifact.summary, baseVersion, files, note, timing)
+    if (uploaded && publishResult.status === 'conflict') return ArtifactApi.versionConflict(publishResult.currentVersion)
     if (publishResult.status !== 'published') return this.#publishResponse(request, identity, openedArtifact.summary, publishResult)
     const renamedSummary = await this.#rename(identity, openedArtifact.summary, newName)
     if (newSummary !== null) await this.#context.repositories.artifacts.setSummary(artifactId, newSummary)
     if (newShareText !== null) await this.#context.repositories.artifacts.setShareText(artifactId, newShareText.shareText)
-    return this.#publishResponse(request, identity, renamedSummary, publishResult)
+    return timing.finish(await this.#publishResponse(request, identity, renamedSummary, publishResult))
+  }
+
+  async #saveVersion(identity: Identity, summary: ArtifactSummary, baseVersion: number, files: ArtifactFile[], note: string | null, timing: PublishTiming) {
+    const result = await this.#context.publishLimits.publishWithin(
+      { publisherId: identity.userId, workspaceId: summary.workspaceId, files, newArtifact: false },
+      async () => {
+        timing.mark('limits')
+        const excerpt = await PageExcerpt.of(files)
+        timing.mark('prepare')
+        return this.#context.repositories.artifacts.publishOnTopOf(summary.artifactId, baseVersion, {
+          authorId: identity.userId,
+          publishedVia: identity.agentClient,
+          origin: { kind: 'published' },
+          note,
+          excerpt,
+          files,
+        })
+      },
+      ArtifactApi.#counts,
+    )
+    timing.mark('write')
+    return result
   }
 
   /**

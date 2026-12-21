@@ -50,6 +50,32 @@ Artifacts live in workspaces. A workspace can hold one person or many, and a per
 
 3. Ask the agent to publish something. Agents without MCP can use the HTTP API described at http://localhost:8787/llms.txt.
 
+## Local publishing and small edits
+
+**Connect MCP once.** Ask your agent to publish a local HTML file or replace a page with a build directory. With local terminal access, it can use `prepare_upload`, run the returned `curl` command and call `finish_upload` on the same MCP connection. No extra CLI or token setup is required. Reconnect if your client cached the previous tool list.
+
+A single HTML file becomes `index.html` (10 MiB maximum). For directories use a POSIX shell and a tar implementation supporting ustar. Choose only a dedicated build directory containing `index.html`. The command excludes hidden entries and `node_modules`. Links are unsupported. Limits are 500 files, 10 MiB per file and 25 MiB per uncompressed archive. The one-use upload and publication must finish within ten minutes. Updates replace all files. Use `patch` for small changes or inline `publish` and `update` without terminal access.
+
+Self-hosted deployments should apply D1 migration `0027_direct_uploads.sql` before deploying the app and then MCP. The daily job purges expired staging objects.
+
+### Optional standalone CLI
+
+For scripts and CI, install `oa` from the repository root with Node.js 22+. Supply your personal API token through the `OA_TOKEN` environment variable and set `OA_ORIGIN` to the app origin.
+
+```sh
+npm install -g ./cli
+export OA_ORIGIN=http://localhost:8787
+oa publish ./report.html --title "Quarterly report" --slug quarterly-sales-report --json
+oa publish ./dist --title "Sales dashboard" --dry-run
+oa update ./dist --id "$ARTIFACT_ID" --base-version 3 --note "Refresh charts" --timing
+```
+
+A single HTML file becomes `index.html`. A directory must contain `index.html`. Choose a dedicated output directory. The CLI includes regular files recursively, skips hidden entries and `node_modules`, and rejects symlinks. Preview paths and request size with `--dry-run` without a token. Updates replace all files, so use the version you actually read. The default output is the URL. Use `--json` for the full result and `--timing` for timings on stderr.
+
+On remote MCP, search with `list({q, limit, offset})` (20 results per page by default). With a known link, use `inspect` for a manifest, `read` for selected paths or a range of lines in one text file, and `patch` for changes. Each successful patch stores a full version and counts toward quota. See your instance's `/llms.txt` for examples.
+
+Run `pnpm bench:publish` for request sizes and P50/P95 stage timings on a roughly 40 KB page using local Workers, D1 and R2. The benchmark excludes external network time, model generation and Viewer rendering.
+
 ## Checks
 
 ```sh

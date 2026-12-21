@@ -95,6 +95,10 @@ describe('storage per workspace', () => {
 
     const tooBig = await publish({ token }, 'y'.repeat(100))
     const tooBigVersion = await publishVersion({ cookie: publisher.cookie }, page.artifactId, 1, 'y'.repeat(100))
+    const patchOverLimit = await app.json(`/api/artifacts/${page.artifactId}/version`, {
+      token, method: 'PATCH', body: { baseVersion: 1, edits: [{ path: 'index.html', target: 'x'.repeat(10), replacement: 'y'.repeat(100) }] },
+    })
+    expect(patchOverLimit).toMatchObject({ status: 413, body: { code: 'workspace_quota_reached' } })
     const fits = await publishVersion({ token }, page.artifactId, 1, 'z'.repeat(80))
     const restoreOverLimit = await app.json<{ code: string }>(`/api/artifacts/${page.artifactId}/versions/2/restore`, { method: 'POST', cookie: publisher.cookie, body: { baseVersion: 2 } })
     await app.repositories.artifacts.purgeRemovedBefore(Date.now() - 30 * DAY_MS, 10)

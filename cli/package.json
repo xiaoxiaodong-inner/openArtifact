@@ -1,0 +1,8 @@
+{
+  "name": "@open-artifact/cli",
+  "version": "0.1.0",
+  "private": true,
+  "bin": { "oa": "oa.mjs" },
+  "files": ["oa.mjs"],
+  "engines": { "node": ">=22" }
+}
