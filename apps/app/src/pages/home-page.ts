@@ -261,19 +261,19 @@ ${PageShell.jsonData('home-config', { justRemoved: HomePage.#justRemovedJson(mod
   static #renameDialog(m: Messages): SafeHtml {
     const words = m.home.cardActions
     return html`<dialog class="xxd-dialog" id="rename-artifact-dialog" aria-labelledby="rename-artifact-title">
-  <div class="xxd-dialog__header">
-    <h2 class="xxd-dialog__title" id="rename-artifact-title">${words.renameTitle}</h2>
-    <button type="button" class="xxd-btn" data-variant="ghost" data-icon-only data-size="sm" data-close-rename aria-label="${m.client.dialog.close}">${PageShell.icon('X', 16)}</button>
-  </div>
-  <form class="xxd-stack" id="rename-artifact-form" novalidate>
+  <form id="rename-artifact-form" novalidate>
+    <div class="xxd-dialog__head">
+      <h2 class="xxd-dialog__title" id="rename-artifact-title">${words.renameTitle}</h2>
+      <button type="button" class="xxd-btn" data-variant="ghost" data-icon-only data-size="sm" data-close-rename aria-label="${m.client.dialog.close}">${PageShell.icon('X', 16)}</button>
+    </div>
     <div class="xxd-dialog__body">
       <div class="xxd-field">
         <label class="xxd-label" for="rename-artifact-input">${words.renameLabel}</label>
         <input class="xxd-input" id="rename-artifact-input" name="title" maxlength="200" required data-error-required="${words.renameRequired}">
       </div>
     </div>
-    <div class="xxd-dialog__footer">
-      <button type="button" class="xxd-btn" data-variant="ghost" data-close-rename>${m.client.dialog.cancel}</button>
+    <div class="xxd-dialog__actions">
+      <button type="button" class="xxd-btn" data-close-rename>${m.client.dialog.cancel}</button>
       <button type="submit" class="xxd-btn" data-variant="primary">${words.renameSave}</button>
     </div>
   </form>
