@@ -198,5 +198,9 @@ export default /** @satisfies {import('../messages').Messages['client']} */ ({
       saved: 'Saved deployment settings',
       saveFailed: message => `Couldn't save deployment settings. ${message}`,
     },
+    quotas: {
+      saved: 'Saved workspace quotas',
+      saveFailed: message => `Couldn't save workspace quotas. ${message}`,
+    },
   },
 })

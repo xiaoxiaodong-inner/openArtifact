@@ -6,7 +6,7 @@ import type { GuideFile, GuidePackFormat } from '../guide/agent-guide.ts'
 import { AgentConnectSection } from './agent-connect-section.ts'
 import type { DeploymentSettingsView } from '../api/deployment-api.ts'
 import { INVITE_LIFETIME_DAYS } from '../api/invite-api.ts'
-import { WORKSPACE_LIMITS } from '../api/publish-limits.ts'
+import { MAX_PUBLISHES_PER_PERSON_PER_DAY, PUBLISHES_PER_PERSON_PER_DAY, WORKSPACE_LIMITS, workspaceLimitsOf } from '../api/publish-limits.ts'
 import { People } from '../people.ts'
 import { ArtifactLabels } from './artifact-labels.ts'
 import { html, SafeHtml } from './html.ts'
@@ -252,14 +252,16 @@ ${isAdmin ? SettingsPage.#workspaceNameForm(m, identity) : ''}
     </div>
   </div>
 </section>
-${model.usage ? SettingsPage.#usageSection(m, model.usage, isAdmin) : ''}
+${model.usage ? SettingsPage.#usageSection(m, model.usage, identity, isAdmin, Boolean(model.isInstanceAdmin)) : ''}
 ${SettingsPage.#lifecycleSection(m, identity)}`
   }
 
-  static #usageSection(m: Messages, usage: SettingsUsage, isAdmin: boolean): SafeHtml {
+  static #usageSection(m: Messages, usage: SettingsUsage, identity: Identity, isAdmin: boolean, isInstanceAdmin: boolean): SafeHtml {
     const { usage: words, content } = m.settings.workspace
-    const maxGb = WORKSPACE_LIMITS.fileBytes / 1024 ** 3
-    const maxSharedDataMb = WORKSPACE_LIMITS.sharedDataBytes / 1024 ** 2
+    const workspace = identity.membership.workspace
+    const limits = workspaceLimitsOf(workspace)
+    const maxGb = SettingsPage.#roundLimit(limits.fileBytes / 1024 ** 3)
+    const maxSharedDataMb = SettingsPage.#roundLimit(limits.sharedDataBytes / 1024 ** 2)
     const meter = (id: string, label: string, value: string, used: number, max: number) => {
       const share = Math.min(used / max, 1)
       const tone = share >= 0.9 ? 'danger' : share >= 0.75 ? 'warning' : null
@@ -272,14 +274,53 @@ ${SettingsPage.#lifecycleSection(m, identity)}`
   <h2 class="xxd-group__title" id="usage-title">${words.title}</h2>
   <div class="xxd-group__body">
     <div class="xxd-row"><div class="xxd-row__text xxd-stack workspace-usage">
-      ${meter('artifacts', words.artifacts, words.artifactCount({ used: usage.activeArtifacts, max: WORKSPACE_LIMITS.activeArtifacts }), usage.activeArtifacts, WORKSPACE_LIMITS.activeArtifacts)}
-      ${meter('files', words.files, words.filesSize({ usedMb: SettingsPage.#shownMegabytes(usage.fileBytes), maxGb }), usage.fileBytes, WORKSPACE_LIMITS.fileBytes)}
-      ${meter('shared-data', words.sharedData, words.sharedDataSize({ usedMb: SettingsPage.#shownMegabytes(usage.sharedDataBytes), maxMb: maxSharedDataMb }), usage.sharedDataBytes, WORKSPACE_LIMITS.sharedDataBytes)}
-      <span class="xxd-row__desc">${words.help({ maxArtifacts: WORKSPACE_LIMITS.activeArtifacts, maxGb, maxSharedDataMb })}</span>
+      ${meter('artifacts', words.artifacts, words.artifactCount({ used: usage.activeArtifacts, max: limits.activeArtifacts }), usage.activeArtifacts, limits.activeArtifacts)}
+      ${meter('files', words.files, words.filesSize({ usedMb: SettingsPage.#shownMegabytes(usage.fileBytes), maxGb }), usage.fileBytes, limits.fileBytes)}
+      ${meter('shared-data', words.sharedData, words.sharedDataSize({ usedMb: SettingsPage.#shownMegabytes(usage.sharedDataBytes), maxMb: maxSharedDataMb }), usage.sharedDataBytes, limits.sharedDataBytes)}
+      <span class="xxd-row__desc">${words.help({ maxArtifacts: limits.activeArtifacts, maxGb, maxSharedDataMb })}</span>
       ${isAdmin ? html`<p class="usage-manage-link"><a class="xxd-link" href="/settings/content">${content.manageLink}${PageShell.icon('ArrowRight', 14)}</a></p>` : ''}
     </div></div>
+    ${isInstanceAdmin ? SettingsPage.#quotaFormRow(m, workspace.quotas) : ''}
   </div>
 </section>`
+  }
+
+  static #quotaFormRow(m: Messages, quotas: Identity['membership']['workspace']['quotas']): SafeHtml {
+    const { quotas: words } = m.settings.workspace.usage
+    const defaultGb = WORKSPACE_LIMITS.fileBytes / 1024 ** 3
+    const defaultSharedMb = WORKSPACE_LIMITS.sharedDataBytes / 1024 ** 2
+    const artifactsValue = quotas?.maxActiveArtifacts ?? ''
+    const fileGbValue = quotas?.maxFileBytes !== null && quotas?.maxFileBytes !== undefined ? SettingsPage.#roundLimit(quotas.maxFileBytes / 1024 ** 3) : ''
+    const sharedMbValue = quotas?.maxSharedDataBytes !== null && quotas?.maxSharedDataBytes !== undefined ? SettingsPage.#roundLimit(quotas.maxSharedDataBytes / 1024 ** 2) : ''
+    return html`<div class="xxd-row">
+      <div class="xxd-row__text xxd-stack">
+        <span class="xxd-row__title">${words.title}</span>
+        <span class="xxd-row__desc">${words.help}</span>
+        <form class="xxd-stack workspace-quotas-form" id="workspace-quotas-form" novalidate>
+          <div class="workspace-quotas__grid">
+            <div class="xxd-field">
+              <label class="xxd-label" for="quota-max-artifacts">${words.artifactsLabel}</label>
+              <input class="xxd-input" id="quota-max-artifacts" name="maxActiveArtifacts" type="number" min="1" max="1000000" step="1" value="${artifactsValue}" placeholder="${WORKSPACE_LIMITS.activeArtifacts}">
+            </div>
+            <div class="xxd-field">
+              <label class="xxd-label" for="quota-max-file-gb">${words.filesLabel}</label>
+              <input class="xxd-input" id="quota-max-file-gb" name="maxFileGb" type="number" min="0.1" max="10240" step="any" value="${fileGbValue}" placeholder="${defaultGb}">
+            </div>
+            <div class="xxd-field">
+              <label class="xxd-label" for="quota-max-shared-mb">${words.sharedDataLabel}</label>
+              <input class="xxd-input" id="quota-max-shared-mb" name="maxSharedDataMb" type="number" min="1" max="5120" step="any" value="${sharedMbValue}" placeholder="${defaultSharedMb}">
+            </div>
+          </div>
+          <div class="xxd-cluster">
+            <button type="submit" class="xxd-btn" data-variant="primary" data-size="sm">${m.settings.save}</button>
+          </div>
+        </form>
+      </div>
+    </div>`
+  }
+
+  static #roundLimit(value: number): number {
+    return Math.round(value * 100) / 100
   }
 
   // A few pages weigh a few kilobytes, which would round to 0 MB and read as nothing stored.
@@ -665,6 +706,20 @@ ${pageEvents.length > 0 ? html`<ul class="xxd-list">${pageEvents.map(eventItem)}
             <option value="" ${settings.defaultWorkspaceId === null ? new SafeHtml('selected') : ''}>${words.defaultWorkspace.none}</option>
             ${workspaceOptions}
           </select></label>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="xxd-group" aria-labelledby="deployment-limits-title">
+    <h2 class="xxd-group__title" id="deployment-limits-title">${words.publishLimit.title}</h2>
+    <div class="xxd-group__body">
+      <div class="xxd-row">
+        <div class="xxd-row__text xxd-stack deployment-fields">
+          <div class="xxd-field">
+            <label class="xxd-label" for="publishes-per-person-per-day">${words.publishLimit.label}</label>
+            <input class="xxd-input" id="publishes-per-person-per-day" name="publishesPerPersonPerDay" type="number" min="1" max="${MAX_PUBLISHES_PER_PERSON_PER_DAY}" step="1" value="${settings.publishesPerPersonPerDay ?? ''}" placeholder="${PUBLISHES_PER_PERSON_PER_DAY}" aria-describedby="publishes-per-person-per-day-help">
+            <p class="xxd-help" id="publishes-per-person-per-day-help">${words.publishLimit.help(PUBLISHES_PER_PERSON_PER_DAY)}</p>
+          </div>
         </div>
       </div>
     </div>

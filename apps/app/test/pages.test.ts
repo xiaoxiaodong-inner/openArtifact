@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { APP_ORIGIN, TestApp } from './test-app.ts'
 import { messagesFor } from '../src/i18n/messages.ts'
+import { ICON_NAMES, renderIconSvg } from '../src/pages/icons.ts'
 import { LoginPage } from '../src/pages/login-page.ts'
 
 const app = new TestApp()
@@ -514,6 +515,17 @@ describe('settings', () => {
 
     expect(memberMenuOrder).toEqual(['profile', 'agents', 'members', 'workspace'])
     expect(memberSidebarOrder).toEqual(memberMenuOrder)
+  })
+
+  it('renders inline SVG icons on the server so navigation never flashes unhydrated placeholders', async () => {
+    const settingsMarkup = await pageText('/settings/workspace', authorCookie)
+
+    expect(settingsMarkup).toContain('<svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24"')
+    expect(settingsMarkup).not.toContain('data-xxd-icon=')
+    for (const iconName of ICON_NAMES) {
+      const svg = renderIconSvg(iconName, 16)
+      expect(svg).toMatch(/^<svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24"[^>]+><(?:path|rect|circle)\b.+\/><\/svg>$/)
+    }
   })
 
   it('serves the agent guide as llms.txt, with this instance in it', async () => {

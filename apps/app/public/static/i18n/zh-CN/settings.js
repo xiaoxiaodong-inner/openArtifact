@@ -126,6 +126,13 @@ export default {
       sharedDataSize: ({ usedMb, maxMb }) => `${usedMb.toLocaleString('zh-CN', { maximumFractionDigits: 1 })} MB / ${maxMb} MB`,
       /** @param {{ maxArtifacts: number, maxGb: number, maxSharedDataMb: number }} limits */
       help: ({ maxArtifacts, maxGb, maxSharedDataMb }) => `每个工作区最多 ${maxArtifacts.toLocaleString('zh-CN')} 个页面、${maxGb} GB 文件（每个版本的文件都算）和 ${maxSharedDataMb} MB 共享数据（页面为访客保存的数据）。删除的页面立即不占数量，但它的文件和数据要到 30 天后彻底清除，或在「最近删除」里永久删除后，才释放空间。`,
+      quotas: {
+        title: '调整本工作区配额',
+        help: '仅实例管理员可见。留空则使用默认值；保存后立即生效。',
+        artifactsLabel: '页面上限（个）',
+        filesLabel: '文件上限（GB）',
+        sharedDataLabel: '共享数据上限（MB）',
+      },
     },
     lifecycle: {
       title: '离开或删除',
@@ -207,7 +214,7 @@ export default {
     },
   },
   deployment: {
-    description: '管理整个 Open Artifact 实例的单点登录、登录方式与新成员默认工作区。保存后立即生效，优先于环境变量。',
+    description: '管理整个 Open Artifact 实例的单点登录、登录方式、新成员默认工作区与发布限额。保存后立即生效，优先于环境变量。',
     oidc: {
       title: 'OIDC 单点登录（SSO）',
       enableLabel: '启用 OIDC 单点登录',
@@ -239,6 +246,13 @@ export default {
       label: '首次登录自动加入',
       help: '选择共享工作区后，新同事直接通过主域名登录时会自动以成员身份加入并默认进入该工作区；主动退出或被移除的成员不会被重新拉回。',
       none: '不自动加入（仅个人工作区）',
+    },
+    publishLimit: {
+      title: '发布限额',
+      label: '单账号 24 小时最大发布次数',
+      /** @param {number} defaultLimit */
+      help: defaultLimit =>
+        `每个账号在滚动 24 小时内最多可发布的次数（新建页面、发布新版本与恢复历史版本合计，跨所有工作区与 token 合并计数）。留空则使用默认值（${defaultLimit}）；批量迁移文档或高频 Agent 同步时可按需调高（例如 2000–5000），同时保留上限防止脚本死循环。`,
     },
   },
 }

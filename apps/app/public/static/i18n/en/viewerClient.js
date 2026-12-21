@@ -175,7 +175,7 @@ export default /** @satisfies {import('../messages').Messages['viewerClient']} *
     visibilityDescriptions: {
       private: 'Only you',
       specified: 'Only the people you add below',
-      workspace: 'The default. Members can view and comment, and read and write the shared data on the page',
+      workspace: 'The default. Every member of the workspace can open it; adjust their access below',
       public_link: 'Anyone with the link can open it without signing in, and sees only the page itself',
     },
     emailPlaceholder: 'Their email',
@@ -184,7 +184,7 @@ export default /** @satisfies {import('../messages').Messages['viewerClient']} *
     add: 'Add',
     givePersonMore: 'Give one person more access',
     peopleHintSpecified: 'People you add get an email. Can view: use the page. Can comment: also comment. Can edit: also publish new versions.',
-    peopleHint: 'Give someone more access than everyone else, like Can edit to also publish new versions. People you add get an email.',
+    peopleHint: 'Add someone outside the workspace or give a specific person higher access. People you add get an email.',
     roleOf: name => `${name}'s access`,
     invited: 'Invited',
     remove: 'Remove',
@@ -215,6 +215,7 @@ export default /** @satisfies {import('../messages').Messages['viewerClient']} *
     savedNow: 'Saved, in effect now',
     undo: 'Undo',
     visibilityChanged: label => `Visibility is now “${label}”`,
+    workspaceRoleChanged: role => `Workspace members can now: ${role}`,
     personRemoved: name => `Removed ${name}`,
     removePerson: name => `Remove ${name}`,
     confirmPublic: {
@@ -226,7 +227,6 @@ export default /** @satisfies {import('../messages').Messages['viewerClient']} *
       title: 'People with access',
       author: 'Author',
       workspaceEveryone: count => `${count} ${count === 1 ? 'member' : 'members'} of the workspace`,
-      workspaceRole: 'Can view and comment',
       anyoneWithLink: 'Anyone with the link',
       linkRole: 'Can view',
     },

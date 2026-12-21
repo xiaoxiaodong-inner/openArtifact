@@ -188,6 +188,8 @@
 .deployment-fields { width: 100%; max-width: 680px; }
 .deployment-fields .xxd-clipboard code { overflow-wrap: anywhere; }
 .deployment-clear-secret { margin-top: var(--space-1); font-size: var(--text-sm); color: var(--muted); cursor: pointer; }
+.workspace-quotas-form { width: 100%; margin-top: var(--space-2); }
+.workspace-quotas__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--space-3); }
 /* Tiered settings container widths: centered comfortable measure for forms, full width for data workbenches. */
 .settings-flow { width: 100%; margin-inline: auto; }
 .settings-flow--form { max-width: 880px; }
@@ -340,7 +342,6 @@
 .artifact-list__title { display: block; font-weight: var(--weight-medium); }
 .artifact-list__summary { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; color: var(--muted); }
 .artifact-list__workspace { margin-top: var(--space-1); }
-
 .home-more { display: flex; justify-content: center; margin: var(--space-6) 0 0; }
 .home-more:has(+ .artifact-grid), .home-more:has(+ .xxd-table-wrap) { justify-content: flex-start; margin: 0 0 var(--space-4); }
 @media (max-width: 640px) {

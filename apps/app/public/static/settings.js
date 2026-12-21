@@ -700,6 +700,45 @@ function wireWorkspaceLifecycle() {
   }
 }
 
+function parseOptionalNumberInput(input) {
+  if (input.validity?.badInput) return 'invalid'
+  const raw = input.value.trim()
+  if (raw === '') return null
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) ? parsed : 'invalid'
+}
+
+function wireWorkspaceQuotasForm() {
+  const form = document.getElementById('workspace-quotas-form')
+  if (!form) return
+  const fieldInputs = {
+    maxActiveArtifacts: document.getElementById('quota-max-artifacts'),
+    maxFileGb: document.getElementById('quota-max-file-gb'),
+    maxSharedDataMb: document.getElementById('quota-max-shared-mb'),
+  }
+  form.addEventListener('submit', async event => {
+    event.preventDefault()
+    for (const input of Object.values(fieldInputs)) Xxd.setFieldError(input, '')
+    const saveButton = form.querySelector('[type="submit"]')
+    saveButton.disabled = true
+    const payload = {
+      maxActiveArtifacts: parseOptionalNumberInput(fieldInputs.maxActiveArtifacts),
+      maxFileGb: parseOptionalNumberInput(fieldInputs.maxFileGb),
+      maxSharedDataMb: parseOptionalNumberInput(fieldInputs.maxSharedDataMb),
+    }
+    try {
+      await Xxd.runBusy(saveButton, () => api('/api/workspace/quotas', { method: 'PATCH', body: payload }))
+      Xxd.toast(m.client.settings.quotas.saved, { tone: 'success' })
+      location.reload()
+    } catch (error) {
+      const targetInput = error.field ? fieldInputs[error.field] : null
+      if (targetInput) showFieldError(targetInput, error)
+      else Xxd.toast(m.client.settings.quotas.saveFailed(userMessageOf(error)), { tone: 'danger' })
+      saveButton.disabled = false
+    }
+  })
+}
+
 function wireDeploymentSettings() {
   const form = document.getElementById('deployment-settings-form')
   if (!form) return
@@ -709,6 +748,7 @@ function wireDeploymentSettings() {
     oidcClientSecret: document.getElementById('oidc-client-secret'),
     oidcDisplayName: document.getElementById('oidc-display-name'),
     defaultWorkspaceId: document.getElementById('default-workspace-id'),
+    publishesPerPersonPerDay: document.getElementById('publishes-per-person-per-day'),
   }
   const clearFieldErrors = () => {
     for (const input of Object.values(fieldInputs)) {
@@ -732,6 +772,7 @@ function wireDeploymentSettings() {
       oidcDisplayName: fieldInputs.oidcDisplayName.value.trim() || null,
       disableEmailSignIn,
       defaultWorkspaceId: fieldInputs.defaultWorkspaceId.value || null,
+      publishesPerPersonPerDay: parseOptionalNumberInput(fieldInputs.publishesPerPersonPerDay),
     }
     try {
       await Xxd.runBusy(saveButton, () => api('/api/deployment/settings', { method: 'PUT', body: payload }))
@@ -755,4 +796,5 @@ wireMemberAdministration()
 wireInvites()
 wireContentAdministration()
 wireWorkspaceLifecycle()
+wireWorkspaceQuotasForm()
 wireDeploymentSettings()

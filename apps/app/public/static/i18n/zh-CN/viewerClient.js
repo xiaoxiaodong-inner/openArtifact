@@ -242,7 +242,7 @@ export default {
     visibilityDescriptions: {
       private: '只有你自己',
       specified: '只有你在下面添加的人',
-      workspace: '默认。成员可以查看、评论，也能读写页面里的共享数据',
+      workspace: '默认。工作区所有成员都可以打开，可在下方调整成员权限',
       public_link: '拿到链接的人不用登录就能打开，只看到页面本身',
     },
     emailPlaceholder: '输入对方的邮箱',
@@ -251,7 +251,7 @@ export default {
     add: '添加',
     givePersonMore: '给某个人更多权限',
     peopleHintSpecified: '添加后对方会收到邮件。可查看：使用页面；可评论：再加评论；可编辑：还能发布新版本。',
-    peopleHint: '可以给某个人比其他人更多的权限，比如可编辑：还能发布新版本。添加后对方会收到邮件。',
+    peopleHint: '可以单独添加外部人员，或为特定成员设置更高的权限。添加后对方会收到邮件。',
     /** @param {string} name */
     roleOf: name => `${name} 的权限`,
     invited: '已邀请',
@@ -287,6 +287,8 @@ export default {
     undo: '撤销',
     /** @param {string} label */
     visibilityChanged: label => `可见范围已改为「${label}」`,
+    /** @param {string} role */
+    workspaceRoleChanged: role => `工作区成员权限已改为「${role}」`,
     /** @param {string} name */
     personRemoved: name => `已移除 ${name}`,
     /** @param {string} name */
@@ -301,7 +303,6 @@ export default {
       author: '作者',
       /** @param {number} count */
       workspaceEveryone: count => `工作区的 ${count} 位成员`,
-      workspaceRole: '可查看和评论',
       anyoneWithLink: '任何拿到链接的人',
       linkRole: '可查看',
     },
