@@ -36,15 +36,22 @@ export class ReviewApi {
     return Response.json({ batch }, { status: 201 })
   }
 
-  async list(request: Request) {
+  async list() {
     const identity = await this.#context.requireIdentity()
     const pending = await this.#context.repositories.reviews.pending(identity.userId, identity.membership.workspace.workspaceId)
-    const batches = await Promise.all(pending.map(async ({ batchId, artifactId, baseVersion, commentIds }) => {
-      const opened = await this.#context.gate.open(artifactId, identity, request)
-      if (!opened?.permissions.canEdit || !opened.permissions.canReadComments) return null
-      return { batchId, artifactId, baseVersion, title: opened.summary.title, count: commentIds.length }
-    }))
-    return Response.json({ batches: batches.filter(Boolean) })
+    if (!pending.length) return Response.json({ batches: [] })
+    // Check all candidates together. A revoked grant must not consume a slot or cause one lookup per page.
+    const opened = await this.#context.gate.listWorkspace(identity, pending.map(item => item.artifactId))
+    const editable = new Map(opened.filter(item => item.permissions.canEdit && item.permissions.canReadComments)
+      .map(item => [item.summary.artifactId, item.summary]))
+    const batches = []
+    for (const item of pending) {
+      const summary = editable.get(item.artifactId)
+      if (summary?.version !== item.baseVersion) continue
+      batches.push({ ...item, title: summary.title })
+      if (batches.length === 20) break
+    }
+    return Response.json({ batches })
   }
 
   async agent(request: Request, artifactId: string, action: 'claim' | 'complete', artifacts: ArtifactApi) {
@@ -77,7 +84,8 @@ export class ReviewApi {
       if (!await reviews.stop(claim, status, body.text('message', 1000))) throw reviewConflict()
       return Response.json({ batchId, status })
     }
-    if (batch.baseVersion !== body.raw('baseVersion') || opened.summary.version !== batch.baseVersion || !await reviews.owns(claim)) throw reviewConflict()
+    const baseVersion = body.positiveInteger('baseVersion', 'pass the version returned by claim_review_batch')
+    if (batch.baseVersion !== baseVersion || opened.summary.version !== batch.baseVersion || !await reviews.owns(claim)) throw reviewConflict()
     const replies = ReviewApi.#replies(body, batch)
     body.text('note', 200)
     return artifacts.patch(request, artifactId, { body, review: { ...claim, replies } })
@@ -97,13 +105,16 @@ export class ReviewApi {
 
   async close(request: Request, artifactId: string) {
     const identity = await this.#context.requireBrowserSession()
-    await this.#context.gate.require(artifactId, identity, request, 'canEdit', 'accept or cancel a review')
+    const { summary } = await this.#context.gate.require(artifactId, identity, request, 'canEdit', 'accept or cancel a review')
     const body = await JsonBody.of(request)
     const state = body.oneOf('state', ['accepted', 'cancelled'] as const)
     const batchId = body.text('batchId', 64)
     const expected = body.oneOf('expected', ['queued', 'running', 'ready', 'needs_input', 'failed'] as const)
     const reviews = this.#context.repositories.reviews
-    if ((await reviews.active(artifactId))?.batchId !== batchId || !await reviews.close(batchId, identity.userId, state, expected)) throw reviewConflict()
-    return Response.json({ batchId, state })
+    if ((await reviews.active(artifactId))?.batchId !== batchId) throw reviewConflict()
+    const roots = await reviews.close(batchId, identity.userId, state, expected)
+    if (!roots) throw reviewConflict()
+    await Promise.all(roots.map(threadRoot => this.#context.notifier.notify(identity, summary, { kind: 'thread_resolved', threadRoot })))
+    return Response.json({ batchId, state, resolvedIds: roots.map(root => root.commentId), resolvedAt: roots[0]?.resolvedAt ?? null })
   }
 }

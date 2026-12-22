@@ -1,3 +1,4 @@
+import type { ArtifactComment } from './comment-repository.ts'
 import type { ReviewPublication } from './review-batches.ts'
 import type { GrantRole } from './artifact-access-repository.ts'
 import type { ArtifactRemoval } from './artifact-removal.ts'
@@ -141,7 +142,7 @@ export interface WorkspaceUsage {
 }
 
 export type PublishResult =
-  | { status: 'published'; version: number }
+  | { status: 'published'; version: number; reviewReplies?: ArtifactComment[] }
   /**
    * The artifact is no longer at the base version. `uploaded` says the publish stored its files before finding out,
    * as when another publish won a race; a publish on a stale version finds out before it stores anything.
@@ -176,7 +177,7 @@ export interface ArtifactRepository extends ArtifactFileSource {
   /** Like findSummary, by the short id in the artifact's address. */
   findSummaryByShortId(shortId: string): Promise<ArtifactSummary | null>
   /** Every artifact of the workspace, removed ones included, most recently updated first. */
-  listRecentlyUpdated(workspaceId: string): Promise<ArtifactSummary[]>
+  listRecentlyUpdated(workspaceId: string, artifactIds?: string[]): Promise<ArtifactSummary[]>
   /** Searches and pages artifacts within a workspace in storage, returning matching items and total count. */
   searchWorkspace(workspaceId: string, query: ArtifactWorkspaceSearch): Promise<ArtifactSearchPage>
   /** The active artifacts granted to the user one by one, in every workspace, most recently updated first. */

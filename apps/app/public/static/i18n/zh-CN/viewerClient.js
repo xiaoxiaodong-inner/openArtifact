@@ -98,6 +98,13 @@ export default {
   },
   review: {
     inReview: '修订中',
+    /** @param {number} version */
+    viewVersion: version => `查看 v${version} 的修改`,
+    /** @param {string} name */
+    requester: name => `由 ${name} 发起，仅发起人的 Agent 可领取。`,
+    tooMany: '每批最多选择 20 条建议。请取消勾选多出的建议。',
+    cancelMessage: '取消后 Agent 无法再提交本轮修改。评论会保持未解决，可重新选择并提交。',
+    deleteWarning: '删除这条建议会取消整个修订批次。',
     title: '交给 Agent 修订',
     /** @param {number} count */
     waiting: count => `${count} 条修改建议`,

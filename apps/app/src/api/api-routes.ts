@@ -73,7 +73,7 @@ function param(params: RouteParams, name: string): string {
 }
 
 const API_ROUTES: ApiRoute[] = [
-  route('GET', '/api/review-batches', (apis, request) => apis.reviews.list(request)),
+  route('GET', '/api/review-batches', apis => apis.reviews.list()),
   route('POST', '/api/artifacts/:artifactId/review-batches', (apis, request, params) => apis.reviews.submit(request, param(params, 'artifactId'))),
   route('POST', '/api/artifacts/:artifactId/review-batches/claim', (apis, request, params) => apis.reviews.agent(request, param(params, 'artifactId'), 'claim', apis.artifacts)),
   route('POST', '/api/artifacts/:artifactId/review-batches/complete', (apis, request, params) => apis.reviews.agent(request, param(params, 'artifactId'), 'complete', apis.artifacts)),

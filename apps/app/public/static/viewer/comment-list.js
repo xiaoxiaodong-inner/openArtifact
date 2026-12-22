@@ -399,7 +399,8 @@ export class CommentList extends EventTarget {
 
   async #deleteThread(thread) {
     const replyCount = thread.replies.length
-    const confirmed = await CommentList.#confirmDeletion(m.viewerClient.comments.deleteTitle(thread.number), m.viewerClient.comments.deleteMessage(replyCount))
+    const warning = thread.root.inReview ? m.viewerClient.review.deleteWarning + ' ' : ''
+    const confirmed = await CommentList.#confirmDeletion(m.viewerClient.comments.deleteTitle(thread.number), warning + m.viewerClient.comments.deleteMessage(replyCount))
     if (!confirmed) return
     const neighbourId = this.#neighbourOf(thread.id)
     try {

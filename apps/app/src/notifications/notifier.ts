@@ -32,6 +32,8 @@ export class Notifier {
   readonly #mailer: Mailer
   readonly #artifactUrl: (artifact: AddressedArtifact) => string
   readonly #fallbackLocale: Locale
+  // One notifier per API request. All notifications for a publication share one thread snapshot.
+  readonly #threads = new Map<string, Promise<CommentThread[]>>()
 
   constructor(repositories: Repositories, mailer: Mailer, artifactUrl: (artifact: AddressedArtifact) => string, fallbackLocale: Locale) {
     this.#repositories = repositories
@@ -94,16 +96,23 @@ export class Notifier {
     return kindByRecipient
   }
 
+  #threadsOf(artifactId: string): Promise<CommentThread[]> {
+    let pending = this.#threads.get(artifactId)
+    if (!pending) {
+      pending = this.#repositories.comments.listForArtifact(artifactId).then(CommentThread.allOf)
+      this.#threads.set(artifactId, pending)
+    }
+    return pending
+  }
+
   async #threadOf(reply: ArtifactComment): Promise<CommentThread> {
-    const artifactComments = await this.#repositories.comments.listForArtifact(reply.artifactId)
-    const thread = CommentThread.allOf(artifactComments).find(candidate => candidate.root.commentId === reply.parentId)
+    const thread = (await this.#threadsOf(reply.artifactId)).find(candidate => candidate.root.commentId === reply.parentId)
     if (!thread) throw new Error(`reply ${reply.commentId} has no thread on artifact ${reply.artifactId}`)
     return thread
   }
 
   async #openThreadParticipants(artifactId: string): Promise<Map<string, NotificationKind>> {
-    const artifactComments = await this.#repositories.comments.listForArtifact(artifactId)
-    const openThreads = CommentThread.allOf(artifactComments).filter(thread => thread.isOpen)
+    const openThreads = (await this.#threadsOf(artifactId)).filter(thread => thread.isOpen)
     const participantIds = openThreads.flatMap(thread => [...thread.participantIds])
     return new Map(participantIds.map(participantId => [participantId, 'new_version']))
   }

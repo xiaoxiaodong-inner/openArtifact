@@ -33,16 +33,22 @@ export class CommentApi {
     const pending = new Set(batch?.commentIds)
     const shownComments = CommentApi.#threadsMatching(allComments, filter)
       .filter(comment => filter !== 'for_agent' || !pending.has(comment.parentId ?? comment.commentId))
-    const names = await this.#context.people.namesOf(shownComments.flatMap(comment => [comment.authorId, comment.resolvedBy]))
+    const showReview = batch && filter === 'all' && openedArtifact.permissions.canEdit
+    const names = await this.#context.people.namesOf([
+      ...shownComments.flatMap(comment => [comment.authorId, comment.resolvedBy]),
+      showReview ? batch.requestedBy : null,
+    ])
     const deletable = (comment: ArtifactComment) => identity !== null && CommentApi.#mayRemove(comment, identity.userId, openedArtifact)
     return Response.json({
       comments: shownComments.map(comment => ({
         ...CommentApi.#commentJson(comment, names, deletable(comment)),
-        ...(openedArtifact.permissions.canComment && pending.has(comment.commentId) ? { inReview: true } : {}),
+        ...(openedArtifact.permissions.canComment && pending.has(comment.commentId)
+          ? { inReview: true, canDelete: batch?.state !== 'ready' && deletable(comment) } : {}),
       })),
-      ...(batch && filter === 'all' && openedArtifact.permissions.canEdit ? {
+      ...(showReview ? {
         review: {
           ...batch,
+          requesterName: names.get(batch.requestedBy),
           stale: !batch.resultVersion && batch.baseVersion !== openedArtifact.summary.version,
           reclaimable: batch.state === 'running' && batch.leaseUntil !== null && batch.leaseUntil <= Date.now(),
         },
@@ -60,7 +66,7 @@ export class CommentApi {
     const [visibleArtifacts, grantsOfUser, openThreadComments] = await Promise.all([
       this.#context.gate.listVisible(identity),
       this.#context.repositories.artifactAccess.listGrantsOfUser(identity.userId),
-      this.#context.repositories.comments.listInOpenThreads(identity.membership.workspace.workspaceId),
+      this.#context.repositories.comments.listInOpenThreads(identity.membership.workspace.workspaceId, { excludeInReview: true }),
     ])
     const personalEditorIds = new Set(grantsOfUser.filter(grant => grant.role === 'editor').map(grant => grant.artifactId))
     const editableArtifacts = new Map(
@@ -87,8 +93,8 @@ export class CommentApi {
     const threadRoot = await this.#threadRootOf(requestBody.optionalText('parentId', 64), artifactId)
     const resolveRequested = requestBody.boolean('resolve', false)
     if (resolveRequested && threadRoot === null) throw HttpError.badRequest('resolve applies to a reply; pass parentId, or resolve with PATCH /api/comments/{commentId}')
-    if (resolveRequested && threadRoot && (await this.#context.repositories.reviews.active(artifactId))?.commentIds.includes(threadRoot.commentId)) throw reviewConflict()
-    const addedComment = await this.#context.repositories.comments.add({
+    const comments = this.#context.repositories.comments
+    const input = {
       artifactId,
       parentId: threadRoot?.commentId ?? null,
       authorId: identity.userId,
@@ -96,9 +102,12 @@ export class CommentApi {
       forAgent: threadRoot === null && requestBody.boolean('forAgent', false),
       postedVia: identity.agentClient,
       anchor: threadRoot === null ? CommentApi.#anchorOf(requestBody, openedArtifact.summary.version) : null,
-    })
-    const resolvesThread = resolveRequested && threadRoot?.resolvedAt === null &&
-      await this.#context.repositories.comments.setResolved(threadRoot.commentId, identity.userId)
+    }
+    const saved = resolveRequested && threadRoot
+      ? await comments.replyAndResolve({ ...input, parentId: threadRoot.commentId })
+      : { comment: await comments.add(input), resolvesThread: false }
+    if (!saved) throw reviewConflict()
+    const { comment: addedComment, resolvesThread } = saved
     await this.#context.notifier.notify(identity, openedArtifact.summary, { kind: 'comment_added', comment: addedComment, resolvesThread })
     const names = await this.#context.people.namesOf([identity.userId])
     return Response.json({ comment: CommentApi.#commentJson(addedComment, names, true) }, { status: 201 })
@@ -123,7 +132,7 @@ export class CommentApi {
     if (!comment) throw HttpError.notFound(`comment ${commentId}`)
     const openedArtifact = await this.#context.gate.require(comment.artifactId, identity, request, 'canReadComments', 'delete comments on this artifact')
     if (!CommentApi.#mayRemove(comment, identity.userId, openedArtifact)) throw HttpError.forbidden('delete a comment someone else wrote')
-    await this.#context.repositories.comments.remove(commentId)
+    if (!await this.#context.repositories.comments.remove(commentId)) throw reviewConflict()
     return new Response(null, { status: 204 })
   }
 

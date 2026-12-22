@@ -37,13 +37,20 @@ export class ReviewPanel {
         : stale ? words.stale : available ? words.queued : words[state]
       panel.append(element('p', {}, ['v' + baseVersion, selected.map(t => '#' + t.number).join(', '), batch.client].filter(Boolean).join(' · ')))
       if (batch.message) panel.append(element('p', {}, batch.message))
+      if (batch.requestedBy !== this.config.viewer.userId && batch.requesterName) {
+        panel.append(element('p', {}, words.requester(batch.requesterName)))
+      }
       if (available && !stale && batch.requestedBy === this.config.viewer.userId) {
         panel.append(element('p', {}, words.hint))
         actions.append(button(words.copy, () => this.#copy(batch), 'primary'))
       }
       if (resultVersion) {
-        actions.append(button(words.compare, () => this.#compare(resultVersion)))
-        if (this.versions.shown === resultVersion) actions.append(button(words.accept, () => this.#close(batch, 'accepted'), 'primary'))
+        if (this.versions.shown === resultVersion) {
+          actions.append(button(words.compare, () => this.#compare(resultVersion)))
+          actions.append(button(words.accept, () => this.#close(batch, 'accepted'), 'primary'))
+        } else {
+          actions.append(button(words.viewVersion(resultVersion), () => this.#compare(resultVersion), 'primary'))
+        }
       }
       actions.append(button(resultVersion ? words.revise : words.cancel, () => this.#close(batch, 'cancelled')))
       if (waiting.length > selected.length) panel.append(element('p', {}, words.later(waiting.length - selected.length)))
@@ -55,7 +62,7 @@ export class ReviewPanel {
   pick(threads) {
     if (!this.versions.isShowingLatest) return Xxd.toast(words.latest, { within: this.stage })
     const baseVersion = this.versions.shown
-    const dialog = element('dialog', { className: 'review-picker', 'aria-labelledby': 'review-title' })
+    const dialog = element('dialog', { className: 'xxd-dialog review-picker', 'aria-labelledby': 'review-title' })
     const instructions = element('textarea', { className: 'xxd-textarea', rows: 3, maxlength: 1000, placeholder: words.instructions, 'aria-label': words.instructions })
     const choices = threads.map((thread, index) => element('label', {},
       element('input', { type: 'checkbox', name: 'commentId', value: thread.id, checked: index < MAX_THREADS }),
@@ -70,8 +77,10 @@ export class ReviewPanel {
       element('div', { className: 'review-actions' }, button(m.viewerClient.actions.cancel, () => dialog.close()), send))
     const selected = () => new FormData(form).getAll('commentId')
     let busy = false
+    let failureMessage = ''
     const update = () => {
       const count = selected().length
+      error.textContent = count > MAX_THREADS ? words.tooMany : failureMessage
       send.disabled = busy || !count || count > MAX_THREADS
       send.textContent = words.send(count)
     }
@@ -80,13 +89,14 @@ export class ReviewPanel {
       event.preventDefault()
       if (send.disabled) return
       busy = true
+      failureMessage = ''
       update()
       try {
         const { batch } = await this.threads.changeReview('', { commentIds: selected(), instructions: instructions.value.trim(), baseVersion })
         dialog.close()
         await this.#copy(batch)
       } catch (failure) {
-        error.textContent = userMessageOf(failure)
+        failureMessage = userMessageOf(failure)
         busy = false
         update()
       }
@@ -95,11 +105,11 @@ export class ReviewPanel {
     dialog.append(form)
     dialog.addEventListener('close', () => dialog.remove(), { once: true })
     document.body.append(dialog)
-    dialog.showModal()
+    Xxd.openDialog(dialog)
   }
 
   async #copy(batch) {
-    const copied = await Xxd.copyText(words.prompt(batch))
+    const copied = await Xxd.copyText(words.prompt(batch)).catch(() => false)
     Xxd.toast(copied ? words.copied : words.copyFailed, { within: this.stage })
   }
 
@@ -116,7 +126,7 @@ export class ReviewPanel {
   async #close(batch, state) {
     if (state === 'cancelled' && !await Xxd.confirmDialog({
       title: batch.resultVersion ? words.revise : words.cancel,
-      message: words.release, cancelLabel: m.viewerClient.actions.cancel, confirmLabel: words.confirm,
+      message: batch.resultVersion ? words.release : words.cancelMessage, cancelLabel: m.viewerClient.actions.cancel, confirmLabel: words.confirm,
     })) return
     try {
       await this.threads.changeReview('/close', { batchId: batch.batchId, expected: batch.state, state })

@@ -1,3 +1,4 @@
+import { CloudflareCommentRepository, COMMENT_COLUMNS, type CommentRow } from './cloudflare-comment-repository.ts'
 import { LIVE_CLAIM, claimArgs } from './cloudflare-review-batches.ts'
 import {
   ArtifactRemoval,
@@ -174,13 +175,20 @@ export class CloudflareArtifactRepository implements ArtifactRepository {
           .bind(nextVersion, review.batchId, artifactId, uploadId),
         ...review.replies.map(reply => this.#db.prepare(
           `INSERT INTO comments (id, artifact_id, parent_id, author_id, body, for_agent, posted_via, created_at)
-           SELECT ?, ?, ?, ?, ?, 0, ?, ? WHERE EXISTS (SELECT 1 FROM artifacts WHERE id = ? AND current_upload_id = ?)`,
+           SELECT ?, ?, ?, ?, ?, 0, ?, ? WHERE EXISTS (SELECT 1 FROM artifacts WHERE id = ? AND current_upload_id = ?)
+           RETURNING ${COMMENT_COLUMNS}`,
         ).bind(crypto.randomUUID(), artifactId, reply.commentId, publication.authorId, reply.body, publication.publishedVia, publishedAt, artifactId, uploadId)),
       ] : []),
     ])
     const versionAdvance = batchResults[0]
     const claimedNextVersion = versionAdvance?.meta.changes === 1
-    if (claimedNextVersion) return { status: 'published', version: nextVersion }
+    if (claimedNextVersion) {
+      if (!review) return { status: 'published', version: nextVersion }
+      // Only the final reply inserts return rows. Keep their actual IDs for notification links.
+      const inserts = batchResults.slice(-review.replies.length) as D1Result<CommentRow>[]
+      const reviewReplies = inserts.flatMap(insert => insert.results.map(CloudflareCommentRepository.commentOf))
+      return { status: 'published', version: nextVersion, reviewReplies }
+    }
     await this.#discardUpload(artifactId, uploadId, publication.files)
     return (await this.#rejectionFor(artifactId, baseVersion, true)) ?? { status: 'conflict', currentVersion: baseVersion, uploaded: true }
   }
@@ -243,10 +251,11 @@ export class CloudflareArtifactRepository implements ArtifactRepository {
     return summaryRow ? CloudflareArtifactRepository.#summaryOf(summaryRow) : null
   }
 
-  async listRecentlyUpdated(workspaceId: string): Promise<ArtifactSummary[]> {
+  async listRecentlyUpdated(workspaceId: string, artifactIds?: string[]): Promise<ArtifactSummary[]> {
+    const subset = artifactIds ? 'AND artifacts.id IN (SELECT value FROM json_each(?))' : ''
     const { results: summaryRows } = await this.#db
-      .prepare(`${SUMMARY_SELECT} WHERE artifacts.workspace_id = ? ORDER BY artifacts.updated_at DESC`)
-      .bind(workspaceId)
+      .prepare(`${SUMMARY_SELECT} WHERE artifacts.workspace_id = ? ${subset} ORDER BY artifacts.updated_at DESC`)
+      .bind(workspaceId, ...(artifactIds ? [JSON.stringify(artifactIds)] : []))
       .all<SummaryRow>()
     return summaryRows.map(summaryRow => CloudflareArtifactRepository.#summaryOf(summaryRow))
   }

@@ -49,12 +49,14 @@ export interface NewComment {
 
 export interface CommentRepository {
   add(newComment: NewComment): Promise<ArtifactComment>
+  /** Atomically reply and resolve. A missing root or one held for review rejects both writes. */
+  replyAndResolve(reply: NewComment & { parentId: string }): Promise<{ comment: ArtifactComment; resolvesThread: boolean } | null>
   find(commentId: string): Promise<ArtifactComment | null>
   listForArtifact(artifactId: string): Promise<ArtifactComment[]>
   /** `resolvedBy` null reopens the comment. */
   setResolved(commentId: string, resolvedBy: string | null): Promise<boolean>
-  /** Removes the comment for good; removing a thread's first comment removes its replies with it. */
-  remove(commentId: string): Promise<void>
+  /** Removes the comment for good; a root awaiting batch acceptance is protected and returns false. */
+  remove(commentId: string): Promise<boolean>
   /** Every comment of the workspace's unresolved threads, oldest first. */
-  listInOpenThreads(workspaceId: string): Promise<ArtifactComment[]>
+  listInOpenThreads(workspaceId: string, options?: { excludeInReview: boolean }): Promise<ArtifactComment[]>
 }

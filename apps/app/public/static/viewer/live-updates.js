@@ -42,8 +42,9 @@ export class LiveUpdates {
     if (document.visibilityState !== 'visible') return
     const [commentChanges] = await Promise.all([this.#threads.refresh(), this.#versions?.refresh()])
     if (commentChanges) this.#list.noteArrived(commentChanges.arrived)
-    if (commentChanges?.ready) {
-      const result = this.#threads.review.resultVersion
+    if (commentChanges?.readyVersion) {
+      const result = commentChanges.readyVersion
+      if (this.#versions && this.#versions.latest < result) await this.#versions.refresh()
       if (this.#followsLatest && this.#versions?.latest === result && this.#hasNewerVersion()) {
         this.#announcedVersion = result
         const changed = await this.#changesOnLatest()
@@ -55,7 +56,9 @@ export class LiveUpdates {
       return
     }
     const fixedForMe = commentChanges?.fixedForMe ?? []
-    if (fixedForMe.length > 0) return this.#showAgentFix(fixedForMe)
+    // A batch may have already been accepted between polls. Its replies then look
+    // like ordinary agent fixes, but only the requester above can opt into a swap.
+    if (fixedForMe.length > 0 && !this.#versions?.latestIsReview) return this.#showAgentFix(fixedForMe)
     this.#offerNewVersion()
   }
 
@@ -85,7 +88,7 @@ export class LiveUpdates {
     const latest = this.#versions?.latest ?? null
     const isNewToReader = latest !== null && latest !== this.#announcedVersion && this.#hasNewerVersion()
     if (!this.#followsLatest || !isNewToReader) return
-    const holdForAgent = this.#threads.isWaitingForAgent && this.#heldVersion !== latest
+    const holdForAgent = !this.#versions.latestIsReview && this.#threads.isWaitingForAgent && this.#heldVersion !== latest
     if (holdForAgent) {
       this.#heldVersion = latest
       return

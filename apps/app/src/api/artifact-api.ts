@@ -401,7 +401,11 @@ export class ArtifactApi {
     const { artifactId, shortId, slug } = summary
     switch (publishResult.status) {
       case 'published':
-        await this.#context.notifier.notify(publisher, summary, { kind: 'version_published' })
+        await Promise.all([
+          this.#context.notifier.notify(publisher, summary, { kind: 'version_published' }),
+          ...(publishResult.reviewReplies ?? []).map(comment =>
+            this.#context.notifier.notify(publisher, summary, { kind: 'comment_added', comment, resolvesThread: false })),
+        ])
         return Response.json({ artifactId, shortId, slug, version: publishResult.version, url: this.#context.artifactUrl(summary), share: await this.#shareJson(artifactId, publisher, request) })
       case 'conflict':
         return this.#conflict(artifactId, publishResult.currentVersion)

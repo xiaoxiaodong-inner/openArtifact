@@ -1,4 +1,5 @@
-import type { ReviewBatch, ReviewBatches, ReviewClaim } from '@open-artifact/core'
+import type { PendingReview, ReviewBatch, ReviewBatches, ReviewClaim } from '@open-artifact/core'
+import { CloudflareCommentRepository, COMMENT_COLUMNS, type CommentRow } from './cloudflare-comment-repository.ts'
 
 const FIELDS = `id AS batchId, artifact_id AS artifactId, requested_by AS requestedBy, base_version AS baseVersion,
   comment_ids AS commentIds, instructions, state, client, lease_until AS leaseUntil, message, result_version AS resultVersion`
@@ -37,12 +38,13 @@ export class CloudflareReviewBatches implements ReviewBatches {
 
   async pending(userId: string, workspaceId: string) {
     const rows = await this.#db.prepare(
-      `SELECT ${FIELDS} FROM review_batches WHERE requested_by = ? AND closed_at IS NULL
+      `SELECT id AS batchId, artifact_id AS artifactId, base_version AS baseVersion, json_array_length(comment_ids) AS count
+       FROM review_batches WHERE requested_by = ? AND closed_at IS NULL
        AND (state = 'queued' OR (state = 'running' AND lease_until <= ?))
        AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id = artifact_id AND a.workspace_id = ? AND a.removed_at IS NULL AND a.current_version = base_version)
-       ORDER BY created_at LIMIT 20`,
-    ).bind(userId, Date.now(), workspaceId).all<Row>()
-    return rows.results.map(batch)
+       ORDER BY created_at, id`,
+    ).bind(userId, Date.now(), workspaceId).all<PendingReview>()
+    return rows.results
   }
 
   async claim(claim: ReviewClaim, userId: string, client: string, leaseUntil: number) {
@@ -70,15 +72,17 @@ export class CloudflareReviewBatches implements ReviewBatches {
     const statements = []
     // Resolve inside the same transaction, only while this exact batch is still awaiting acceptance.
     if (state === 'accepted') {
-      if (expected !== 'ready') return false
+      if (expected !== 'ready') return null
       statements.push(this.#db.prepare(
         `UPDATE comments SET resolved_at = ?, resolved_by = ? WHERE resolved_at IS NULL AND id IN (
-          SELECT j.value FROM review_batches b, json_each(b.comment_ids) j WHERE b.id = ? AND b.state = 'ready')`,
+          SELECT j.value FROM review_batches b, json_each(b.comment_ids) j WHERE b.id = ? AND b.state = 'ready') RETURNING ${COMMENT_COLUMNS}`,
       ).bind(now, userId, batchId))
     }
     statements.push(this.#db.prepare(
       'UPDATE review_batches SET state = ?, closed_by = ?, closed_at = ?, lease_until = NULL WHERE id = ? AND state = ? AND closed_at IS NULL',
     ).bind(state, userId, now, batchId, expected))
-    return (await this.#db.batch(statements)).at(-1)?.meta.changes === 1
+    const results = await this.#db.batch<CommentRow>(statements)
+    if (results.at(-1)?.meta.changes !== 1) return null
+    return state === 'accepted' ? results[0]!.results.map(CloudflareCommentRepository.commentOf) : []
   }
 }

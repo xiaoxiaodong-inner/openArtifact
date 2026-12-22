@@ -104,6 +104,98 @@ describe('review batches', () => {
     expect(await app.repositories.comments.listForArtifact(artifactId)).toHaveLength(2)
   })
 
+  it('rejects invalid ready parameters as 400 while preserving the lease for correction', async () => {
+    const { batchId, reviews, artifactId, complete } = await queued()
+    const direct = await app.json<{ claimId: string }>(reviews + '/claim', { method: 'POST', token, body: { batchId } })
+    expect(direct.status).toBe(200)
+    expect(await app.repositories.reviews.active(artifactId)).toMatchObject({ client: 'API' })
+    for (const baseVersion of [undefined, '1', 0, -1, 1.5]) {
+      expect(await complete(direct.body.claimId, { baseVersion })).toMatchObject({ status: 400, body: { field: 'baseVersion' } })
+    }
+    expect((await complete(direct.body.claimId, { baseVersion: 2 })).status).toBe(409)
+    expect((await complete(direct.body.claimId)).status).toBe(200)
+  })
+
+  it('keeps the ready batch intact when a commenter tries to delete their suggestion', async () => {
+    const { claim, complete, close, commentIds, artifactId, path } = await queued()
+    expect((await complete((await claim()).body.claimId)).status).toBe(200)
+    const read = await app.json<{ comments: { canDelete: boolean }[] }>(path + '/comments', { cookie: reviewer })
+    expect(read.body.comments[0]?.canDelete).toBe(false)
+    const remove = () => app.request('/api/comments/' + commentIds[0], { method: 'DELETE', cookie: reviewer })
+    expect((await remove()).status).toBe(409)
+    expect(await app.repositories.reviews.active(artifactId)).toMatchObject({ state: 'ready', resultVersion: 2 })
+    expect(await app.repositories.comments.listForArtifact(artifactId)).toHaveLength(4)
+    expect((await close('cancelled', 'ready')).status).toBe(200)
+    expect((await remove()).status).toBe(204)
+  })
+
+  it('commits either reply-and-resolve or the review, with no partial reply', async () => {
+    const { submit, path, commentIds, artifactId } = await page()
+    const [review, reply] = await Promise.all([
+      submit(), app.request(path + '/comments', { method: 'POST', token, body: { parentId: commentIds[0], body: 'done', resolve: true } }),
+    ])
+    expect([review.status, reply.status].sort()).toEqual([201, 409])
+    const rows = await app.repositories.comments.listForArtifact(artifactId)
+    expect(rows).toHaveLength(reply.ok ? 3 : 2)
+    expect(rows[0]?.resolvedAt !== null).toBe(reply.ok)
+    expect(!!await app.repositories.reviews.active(artifactId)).toBe(!reply.ok)
+  })
+
+  it('keeps open review threads on the home page, including after an agent requests input', async () => {
+    const { artifactId, claim, complete, commentIds } = await queued()
+    await complete((await claim()).body.claimId, { status: 'needs_input', message: 'Clarify' })
+    const open = await app.repositories.comments.listInOpenThreads(app.teamWorkspaceId)
+    expect(open.filter(c => c.artifactId === artifactId).map(c => c.commentId)).toEqual(commentIds)
+    const home = await app.request('/?filter=waiting_for_my_agent&view=list&sort=comments', { cookie })
+    expect((await home.text()).includes(artifactId)).toBe(true)
+    const inbox = await app.json<{ comments: { artifactId: string }[] }>('/api/comments?for=me&status=open', { token })
+    expect(inbox.body.comments.some(c => c.artifactId === artifactId)).toBe(false)
+  })
+
+  it('limits available reviews after filtering revoked edit grants', async () => {
+    const { artifactId, batchId } = await queued()
+    const inbox = async () => (await app.json<{ batches: { batchId: string }[] }>('/api/review-batches', { token })).body.batches.map(b => b.batchId)
+    const before = await inbox()
+    expect(before).toContain(batchId)
+    const owner = (await app.repositories.reviews.active(artifactId))!.requestedBy
+    const otherId = (await app.json<{ user: { userId: string } }>('/api/me', { cookie: reviewer })).body.user.userId
+    // Twenty earlier requests now belong to pages on which the requester can only comment.
+    const statements = Array.from({ length: 20 }, (_, i) => {
+      const id = crypto.randomUUID()
+      return [
+        env.DB.prepare(`INSERT INTO artifacts (id, workspace_id, author_id, title, visibility, current_version, current_upload_id, created_at, updated_at)
+          VALUES (?, ?, ?, 'Revoked', 'workspace', 1, 'upload', 0, 0)`).bind(id, app.teamWorkspaceId, otherId),
+        env.DB.prepare(`INSERT INTO artifact_versions (artifact_id, version, upload_id, author_id, created_at)
+          VALUES (?, 1, 'upload', ?, 0)`).bind(id, otherId),
+        env.DB.prepare(`INSERT INTO review_batches (id, artifact_id, requested_by, base_version, comment_ids, state, created_at)
+          VALUES (?, ?, ?, 1, '["root"]', 'queued', ?)`).bind(crypto.randomUUID(), id, owner, i),
+      ]
+    })
+    await env.DB.batch(statements.flat())
+    expect(await inbox()).toEqual(before)
+  })
+
+  it('notifies on committed replies and accepted roots only once, including email links', async () => {
+    const { artifactId, claim, complete, close, commentIds } = await queued()
+    const notifications = async (kind: string) => {
+      const { body } = await app.json<{ notifications: { kind: string; artifactId: string; commentId: string }[] }>('/api/notifications', { cookie: reviewer })
+      return body.notifications.filter(n => n.artifactId === artifactId && n.kind === kind).map(n => n.commentId).sort()
+    }
+    const mailLinks = (ids: string[]) => app.mailer.sent.filter(mail =>
+      mail.to === 'reader@example.com' && ids.some(id => mail.text.includes('#comment-' + id)))
+    const { claimId } = (await claim()).body
+    const completions = await Promise.all([complete(claimId), complete(claimId)])
+    expect(completions.map(c => c.status).sort()).toEqual([200, 409])
+    const replies = (await app.repositories.comments.listForArtifact(artifactId)).filter(c => c.parentId).map(c => c.commentId).sort()
+    expect(await notifications('reply_to_my_comment')).toEqual(replies)
+    expect(mailLinks(replies)).toHaveLength(2)
+    expect(await notifications('my_comment_resolved')).toEqual([])
+    const acceptances = await Promise.all([close('accepted', 'ready'), close('accepted', 'ready')])
+    expect(acceptances.map(r => r.status).sort()).toEqual([200, 409])
+    expect(await notifications('my_comment_resolved')).toEqual([...commentIds].sort())
+    expect(mailLinks(commentIds)).toHaveLength(2)
+  })
+
   it('leases once, permits recovery after expiry and refuses the old worker', async () => {
     const { claim, batchId, complete, close } = await queued()
     const attempts = await Promise.all([claim(), claim()])

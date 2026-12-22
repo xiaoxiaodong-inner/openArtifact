@@ -76,6 +76,11 @@ export default /** @satisfies {import('../messages').Messages['viewerClient']} *
   },
   review: {
     inReview: 'In review',
+    viewVersion: version => `View changes in v${version}`,
+    requester: name => `Requested by ${name}. Only their agent can claim this review.`,
+    tooMany: 'Select up to 20 suggestions per review. Uncheck the extra suggestions.',
+    cancelMessage: 'The agent will no longer be able to submit this revision. Comments will stay open for another review.',
+    deleteWarning: 'Deleting this suggestion will cancel the entire review.',
     title: 'Review with an agent',
     waiting: count => counted(count, 'suggestion'),
     later: count => `${counted(count, 'suggestion')} for the next round`,

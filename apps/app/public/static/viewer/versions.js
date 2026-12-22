@@ -48,6 +48,10 @@ export class VersionHistory extends EventTarget {
     return this.#latest
   }
 
+  get latestIsReview() {
+    return Boolean(this.#records.get(this.#latest)?.reviewCount)
+  }
+
   get shown() {
     return this.#frame.version
   }
