@@ -1,3 +1,5 @@
+import type { ArtifactComment } from './comment-repository.ts'
+import type { ReviewPublication } from './review-batches.ts'
 import type { GrantRole } from './artifact-access-repository.ts'
 import type { ArtifactRemoval } from './artifact-removal.ts'
 
@@ -30,6 +32,7 @@ export type VersionOrigin = { kind: 'published' } | { kind: 'restored'; restored
  * `note` says in one sentence what changed, null when the publisher gave none.
  */
 export interface Publication {
+  review?: ReviewPublication
   authorId: string
   publishedVia: string | null
   origin: VersionOrigin
@@ -40,7 +43,7 @@ export interface Publication {
 }
 
 /** The first version of an artifact is always published, never restored. */
-export interface NewArtifact extends Omit<Publication, 'origin'> {
+export interface NewArtifact extends Omit<Publication, 'origin' | 'review'> {
   workspaceId: string
   title: string
   /** Already normalized by ArtifactSlug; the repository gives the artifact its short id. */
@@ -115,6 +118,7 @@ export interface ArtifactSearchPage {
 }
 
 export interface ArtifactVersionRecord {
+  reviewCount?: number
   version: number
   authorId: string
   publishedVia: string | null
@@ -138,7 +142,7 @@ export interface WorkspaceUsage {
 }
 
 export type PublishResult =
-  | { status: 'published'; version: number }
+  | { status: 'published'; version: number; reviewReplies?: ArtifactComment[] }
   /**
    * The artifact is no longer at the base version. `uploaded` says the publish stored its files before finding out,
    * as when another publish won a race; a publish on a stale version finds out before it stores anything.
@@ -173,7 +177,7 @@ export interface ArtifactRepository extends ArtifactFileSource {
   /** Like findSummary, by the short id in the artifact's address. */
   findSummaryByShortId(shortId: string): Promise<ArtifactSummary | null>
   /** Every artifact of the workspace, removed ones included, most recently updated first. */
-  listRecentlyUpdated(workspaceId: string): Promise<ArtifactSummary[]>
+  listRecentlyUpdated(workspaceId: string, artifactIds?: string[]): Promise<ArtifactSummary[]>
   /** Searches and pages artifacts within a workspace in storage, returning matching items and total count. */
   searchWorkspace(workspaceId: string, query: ArtifactWorkspaceSearch): Promise<ArtifactSearchPage>
   /** The active artifacts granted to the user one by one, in every workspace, most recently updated first. */

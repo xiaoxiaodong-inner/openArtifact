@@ -96,6 +96,37 @@ export default {
     resolvedBy: name => `${name} 标记已解决`,
     resolvedPlain: '已解决',
   },
+  review: {
+    inReview: '修订中',
+    /** @param {number} version */
+    viewVersion: version => `查看 v${version} 的修改`,
+    /** @param {string} name */
+    requester: name => `由 ${name} 发起，仅发起人的 Agent 可领取。`,
+    tooMany: '每批最多选择 20 条建议。请取消勾选多出的建议。',
+    cancelMessage: '取消后 Agent 无法再提交本轮修改。评论会保持未解决，可重新选择并提交。',
+    deleteWarning: '删除这条建议会取消整个修订批次。',
+    title: '交给 Agent 修订',
+    /** @param {number} count */
+    waiting: count => `${count} 条修改建议`,
+    /** @param {number} count */
+    later: count => `另有 ${count} 条建议留待下一轮`,
+    /** @param {number} version */
+    explain: version => `选择最多 20 条建议，基于 v${version} 合并为一次修改。提交后，将指令粘贴给已连接 MCP 的 Agent。`,
+    /** @param {number} count */
+    send: count => `提交 ${count} 条并复制指令`,
+    /** @param {number} version */
+    ready: version => `v${version} 待验收`,
+    /** @param {{artifactId: string, batchId: string}} batch */
+    prompt: ({ artifactId, batchId }) => `请用 Open Artifact MCP 的 claim_review_batch 领取 artifactId=${artifactId}、batchId=${batchId}。仅处理选中的建议，使用 inspect 和 read(paths) 按需读取。在 complete_review_batch 一次提交 patch 和逐条回复，留给我验收。遇到矛盾用 needs_input，发生 409 请停止。不要单独调用 patch、update 或 reply_comment。`,
+    pick: '选择建议并提交', single: '单独提交这条建议', instructions: '补充说明（可选）',
+    queued: '等待 Agent 领取', running: 'Agent 修订中', needs_input: '需要补充说明', failed: '修订失败',
+    stale: '已有新版本，请取消后重新提交', latest: '请切回最新版本再提交。',
+    copy: '复制指令', copied: '指令已复制，请粘贴给你的 Agent', copyFailed: '批次已提交。请再次复制指令，或让 Agent 调用 list_review_batches。',
+    hint: '把指令粘贴给你的 Agent 即可开始修订。',
+    compare: '对比版本', accept: '全部验收', accepted: '已验收，相关评论已解决',
+    cancel: '取消批次', revise: '继续修改', release: '结束本轮并保留已发布的版本。评论会保持未解决，可补充说明后重新提交。',
+    confirm: '结束本轮', released: '已结束本轮，可重新选择建议',
+  },
   handoff: {
     region: '交给 agent',
     /** @param {number} count */
@@ -124,9 +155,9 @@ export default {
     latestVersion: version => `- 最新版本：v${version}（发布新版本时 baseVersion 用你读到的版本）`,
     howTitle: '## 怎么完成',
     /** @param {string} artifactId */
-    stepRead: artifactId => `1. 读最新版本：MCP 用 \`read\`（artifactId: ${artifactId}）。`,
+    stepRead: artifactId => `1. 读最新版本：MCP 先用 \`inspect\`，再用 \`read\` 按 paths 读取（artifactId: ${artifactId}）。`,
     /** @param {boolean} isOne */
-    stepUpdate: isOne => `2. 改完发布新版本：MCP 用 \`update\`，带上 baseVersion，并在 note 里一句话写清改了什么、回应了${isOne ? '这条评论' : '哪几条评论'}。`,
+    stepUpdate: isOne => `2. 改完发布新版本：MCP 用 \`patch\`，带上 baseVersion，并在 note 里一句话写清改了什么、回应了${isOne ? '这条评论' : '哪几条评论'}。`,
     /** @param {boolean} isOne */
     stepReply: isOne => `3. ${isOne ? '回复这条评论' : '每条评论都回复一次'}：MCP 用 \`reply_comment\`（commentId 见上），说明在哪个版本改的，并设 \`resolve: true\` 关闭讨论。`,
     /** @param {string} guideUrl */

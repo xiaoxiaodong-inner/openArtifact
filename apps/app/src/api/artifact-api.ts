@@ -1,4 +1,4 @@
-import { ArtifactRemoval, ArtifactSlug, type ArtifactFile, type ArtifactSummary, type ArtifactVisibility, type GrantRole, type PublishResult, type VersionOrigin } from '@open-artifact/core'
+import { ArtifactRemoval, ArtifactSlug, type ArtifactFile, type ArtifactSummary, type ArtifactVisibility, type GrantRole, type PublishResult, type ReviewPublication, type VersionOrigin } from '@open-artifact/core'
 import { ArtifactGate, type OpenedArtifact } from '../access/artifact-gate.ts'
 import type { Identity } from '../auth/request-identity.ts'
 import { HttpError, type ErrorCode } from '../http-error.ts'
@@ -8,6 +8,7 @@ import type { ApiContext } from './api-context.ts'
 import { ArtifactFileJson } from './artifact-file-json.ts'
 import { applyPatch } from './artifact-patch.ts'
 import { readFiles } from './artifact-read.ts'
+import { reviewConflict } from './review-api.ts'
 import { PublishTiming } from './publish-timing.ts'
 import { JsonBody } from './json-body.ts'
 import { PageExcerpt } from './page-excerpt.ts'
@@ -173,21 +174,23 @@ export class ArtifactApi {
     return Response.json({ ...this.#summaryJson(openedArtifact, names), version, files })
   }
 
-  async patch(request: Request, artifactId: string): Promise<Response> {
+  async patch(request: Request, artifactId: string, batch?: { body: JsonBody; review: ReviewPublication }): Promise<Response> {
     const timing = new PublishTiming()
     const identity = await this.#context.requireIdentity()
     const { summary } = await this.#context.gate.require(artifactId, identity, request, 'canEdit', 'publish a new version of this artifact')
-    const body = await JsonBody.of(request)
+    const body = batch?.body ?? await JsonBody.of(request)
     const baseVersion = body.positiveInteger('baseVersion', 'pass the version you read')
     if (body.has('force')) throw HttpError.badRequest('patch does not support force')
     const note = body.optionalText('note', MAX_NOTE_LENGTH)
     timing.mark('input')
+    if (batch && summary.version !== baseVersion) throw reviewConflict()
     if (summary.version !== baseVersion) return ArtifactApi.versionConflict(summary.version)
     const base = await this.#context.repositories.artifacts.readVersion(artifactId, baseVersion)
     if (!base) throw HttpError.notFound(`version ${baseVersion} of artifact ${artifactId}`)
     const files = applyPatch(base.files, body)
     timing.mark('patch')
-    const result = await this.#saveVersion(identity, summary, baseVersion, files, note, timing)
+    const result = await this.#saveVersion(identity, summary, baseVersion, files, note, timing, batch?.review)
+    if (batch && result.status === 'conflict') throw reviewConflict()
     if (result.status === 'conflict') return ArtifactApi.versionConflict(result.currentVersion)
     return timing.finish(await this.#publishResponse(request, identity, summary, result))
   }
@@ -221,7 +224,7 @@ export class ArtifactApi {
     return timing.finish(await this.#publishResponse(request, identity, renamedSummary, publishResult))
   }
 
-  async #saveVersion(identity: Identity, summary: ArtifactSummary, baseVersion: number, files: ArtifactFile[], note: string | null, timing: PublishTiming) {
+  async #saveVersion(identity: Identity, summary: ArtifactSummary, baseVersion: number, files: ArtifactFile[], note: string | null, timing: PublishTiming, review?: ReviewPublication) {
     const result = await this.#context.publishLimits.publishWithin(
       { publisherId: identity.userId, workspaceId: summary.workspaceId, files, newArtifact: false },
       async () => {
@@ -229,6 +232,7 @@ export class ArtifactApi {
         const excerpt = await PageExcerpt.of(files)
         timing.mark('prepare')
         return this.#context.repositories.artifacts.publishOnTopOf(summary.artifactId, baseVersion, {
+          ...(review ? { review } : {}),
           authorId: identity.userId,
           publishedVia: identity.agentClient,
           origin: { kind: 'published' },
@@ -332,6 +336,7 @@ export class ArtifactApi {
       publishedVia: versionRecord.publishedVia,
       ...ArtifactApi.#originJson(versionRecord.origin),
       note: versionRecord.note,
+      reviewCount: versionRecord.reviewCount,
       createdAt: versionRecord.createdAt,
     }))
     return Response.json({ versions })
@@ -396,7 +401,11 @@ export class ArtifactApi {
     const { artifactId, shortId, slug } = summary
     switch (publishResult.status) {
       case 'published':
-        await this.#context.notifier.notify(publisher, summary, { kind: 'version_published' })
+        await Promise.all([
+          this.#context.notifier.notify(publisher, summary, { kind: 'version_published' }),
+          ...(publishResult.reviewReplies ?? []).map(comment =>
+            this.#context.notifier.notify(publisher, summary, { kind: 'comment_added', comment, resolvesThread: false })),
+        ])
         return Response.json({ artifactId, shortId, slug, version: publishResult.version, url: this.#context.artifactUrl(summary), share: await this.#shareJson(artifactId, publisher, request) })
       case 'conflict':
         return this.#conflict(artifactId, publishResult.currentVersion)

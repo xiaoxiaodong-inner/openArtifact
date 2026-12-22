@@ -3,6 +3,7 @@ import { HttpError } from '../http-error.ts'
 import { AbuseReportApi } from './abuse-report-api.ts'
 import type { ApiContext } from './api-context.ts'
 import { ArtifactApi } from './artifact-api.ts'
+import { ReviewApi } from './review-api.ts'
 import { CommentApi } from './comment-api.ts'
 import { DirectUploadApi } from './direct-upload-api.ts'
 import { DeploymentApi } from './deployment-api.ts'
@@ -27,6 +28,7 @@ interface ApiRoute {
 class Apis {
   readonly artifacts: ArtifactApi
   readonly uploads: DirectUploadApi
+  readonly reviews: ReviewApi
   readonly comments: CommentApi
   readonly notifications: NotificationApi
   readonly invites: InviteApi
@@ -41,6 +43,7 @@ class Apis {
   constructor(context: ApiContext) {
     this.artifacts = new ArtifactApi(context)
     this.uploads = new DirectUploadApi(context)
+    this.reviews = new ReviewApi(context)
     this.comments = new CommentApi(context)
     this.notifications = new NotificationApi(context)
     this.invites = new InviteApi(context)
@@ -70,6 +73,11 @@ function param(params: RouteParams, name: string): string {
 }
 
 const API_ROUTES: ApiRoute[] = [
+  route('GET', '/api/review-batches', apis => apis.reviews.list()),
+  route('POST', '/api/artifacts/:artifactId/review-batches', (apis, request, params) => apis.reviews.submit(request, param(params, 'artifactId'))),
+  route('POST', '/api/artifacts/:artifactId/review-batches/claim', (apis, request, params) => apis.reviews.agent(request, param(params, 'artifactId'), 'claim', apis.artifacts)),
+  route('POST', '/api/artifacts/:artifactId/review-batches/complete', (apis, request, params) => apis.reviews.agent(request, param(params, 'artifactId'), 'complete', apis.artifacts)),
+  route('POST', '/api/artifacts/:artifactId/review-batches/close', (apis, request, params) => apis.reviews.close(request, param(params, 'artifactId'))),
   route('GET', '/api/me', apis => apis.workspace.me()),
   route('PATCH', '/api/me', (apis, request) => apis.workspace.rename(request)),
   route('PATCH', '/api/me/profile', (apis, request) => apis.profile.update(request)),

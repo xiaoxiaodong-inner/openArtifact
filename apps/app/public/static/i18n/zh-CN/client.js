@@ -31,6 +31,7 @@ export default {
     cannot_remove_self: '不能移除自己，请另一位管理员操作。',
     author_always_sees: '作者自己一直能看到，不用添加。',
     public_links_off: '管理员已关闭公开链接。',
+    review_conflict: '修订批次或版本已变化。请刷新后重试，批次中的评论请统一验收或移出批次。',
     version_conflict: '刚有人发布了新版本。刷新页面后再试。',
     not_listable: '只有不设密码的公开链接才能列在主页上。',
     share_text_too_long: '这段文案加上链接超过了 X 的 280 字限制，请删短一些。',

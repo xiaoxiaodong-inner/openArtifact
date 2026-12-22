@@ -28,6 +28,7 @@ export default /** @satisfies {import('../messages').Messages['client']} */ ({
     cannot_remove_self: "You can't remove yourself. Ask another admin.",
     author_always_sees: "The author can always see it, so there's no need to add them.",
     public_links_off: 'An admin has turned off public links.',
+    review_conflict: 'Refresh to check the latest review. Accept or release the batch before resolving its comments.',
     version_conflict: 'Someone just published a new version. Refresh the page and try again.',
     not_listable: 'Only public links without a password can be listed on your page.',
     share_text_too_long: 'With the link, this text is over the 280 X allows. Make it shorter.',

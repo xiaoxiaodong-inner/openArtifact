@@ -111,10 +111,10 @@ export class ArtifactGate {
   }
 
   /** Every artifact of the identity's current workspace, removed ones included, each with what the identity may do. */
-  async listWorkspace(identity: Identity): Promise<OpenedArtifact[]> {
+  async listWorkspace(identity: Identity, artifactIds?: string[]): Promise<OpenedArtifact[]> {
     const workspaceId = identity.membership.workspace.workspaceId
     const [summaries, grantsOfUser] = await Promise.all([
-      this.#repositories.artifacts.listRecentlyUpdated(workspaceId),
+      this.#repositories.artifacts.listRecentlyUpdated(workspaceId, artifactIds),
       this.#repositories.artifactAccess.listGrantsOfUser(identity.userId),
     ])
     const grantRoleByArtifact = new Map(grantsOfUser.map(grant => [grant.artifactId, grant.role]))

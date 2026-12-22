@@ -23,6 +23,7 @@ export type ErrorCode =
   | 'cannot_remove_self'
   | 'author_always_sees'
   | 'public_links_off'
+  | 'review_conflict'
   | 'version_conflict'
   | 'not_listable'
   | 'share_text_too_long'

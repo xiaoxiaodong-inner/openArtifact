@@ -59,6 +59,7 @@ export class CommentList extends EventTarget {
   /** Asked on each render: a tablet can gain or lose a keyboard while the page is open. */
   #byTouch
   #handoff
+  #reviews
   #filter = 'open'
   #activeId = null
   #replyingTo = null
@@ -69,7 +70,7 @@ export class CommentList extends EventTarget {
   #renderWhenIdle = false
 
   /** `handoff` is null for people who cannot edit: an agent acting for them could not change the page. */
-  constructor({ element: listElement, artifactId, threads, drawer, stage, canComment, byTouch, handoff }) {
+  constructor({ element: listElement, artifactId, threads, drawer, stage, canComment, byTouch, handoff, reviews }) {
     super()
     this.#replyDrafts = new ReplyDrafts(artifactId)
     this.#element = listElement
@@ -79,6 +80,7 @@ export class CommentList extends EventTarget {
     this.#canComment = canComment
     this.#byTouch = byTouch
     this.#handoff = handoff
+    this.#reviews = reviews
     threads.addEventListener('change', () => this.render())
     listElement.addEventListener('focusout', () => setTimeout(() => this.#renderIfWaiting()))
     this.#renderFoot()
@@ -160,7 +162,7 @@ export class CommentList extends EventTarget {
     this.#renderFilters()
     this.#renderArrivedCue()
     const threadsOrEmpty = shownThreads.length > 0 ? element('div', { className: 'comment-threads' }, shownThreads.map(thread => this.#threadElement(thread))) : this.#emptyState()
-    list.replaceChildren(this.#handoffBar() ?? '', threadsOrEmpty)
+    list.replaceChildren(this.#reviews?.render() ?? this.#handoffBar() ?? '', threadsOrEmpty)
     list.scrollTop = scrollTop
     refocus()
     this.#freshId = null
@@ -308,7 +310,7 @@ export class CommentList extends EventTarget {
       this.#pinOf(thread),
       element('b', { className: 'comment-thread__author' }, CommentList.#authorOf(thread.root)),
       timeElement(thread.root.createdAt),
-      thread.forAgent ? element('span', { className: 'xxd-badge', 'data-tone': 'warning' }, m.viewerClient.comments.forAgent) : null,
+      thread.forAgent ? element('span', { className: 'xxd-badge', 'data-tone': 'warning' }, thread.root.inReview ? m.viewerClient.review.inReview : m.viewerClient.comments.forAgent) : null,
       this.#orphanedIds.has(thread.id) ? element('span', { className: 'comment-thread__lost' }, m.viewerClient.comments.lostSpot) : null,
       this.#canComment ? this.#toolsOf(thread) : null,
     )
@@ -332,12 +334,13 @@ export class CommentList extends EventTarget {
     const menuId = `comment-menu-${thread.id}`
     const menuItem = (iconName, label, onClick, extra = {}) => element('button', { type: 'button', className: 'xxd-menu__item', role: 'menuitem', onClick, ...extra }, icon(iconName, 14), label)
     const items = [
-      this.#handoff && !isResolved ? menuItem('Bot', m.viewerClient.handoff.copyOne, () => this.#copyToAgent(null, [thread], m.viewerClient.handoff.copiedOne(thread.number))) : null,
+      this.#reviews && thread.forAgent && !isResolved && !this.#threads.review ? menuItem('Bot', m.viewerClient.review.single, () => this.#reviews.pick([thread])) : null,
+      this.#handoff && !isResolved && !thread.forAgent ? menuItem('Bot', m.viewerClient.handoff.copyOne, () => this.#copyToAgent(null, [thread], m.viewerClient.handoff.copiedOne(thread.number))) : null,
       menuItem('Link', m.viewerClient.comments.copyLink, () => this.#copyLink(thread)),
       ...(thread.root.canDelete ? [element('div', { className: 'xxd-menu__sep', role: 'separator' }), menuItem('Trash2', m.viewerClient.comments.delete, () => this.#deleteThread(thread), { 'data-tone': 'danger', 'aria-label': m.viewerClient.comments.deleteLabel(thread.number) })] : []),
     ]
     return element('div', { className: 'comment-thread__tools' },
-      resolveTool,
+      thread.root.inReview ? null : resolveTool,
       replyTool,
       element('button', { type: 'button', className: 'xxd-btn comment-thread__more', 'data-variant': 'ghost', 'data-size': 'xs', 'data-icon-only': '', 'data-xxd-menu': menuId, 'aria-label': m.viewerClient.comments.more(thread.number) }, icon('Ellipsis', 16)),
       element('div', { className: 'xxd-menu comment-thread__menu', id: menuId, role: 'menu', popover: '' }, items))
@@ -396,7 +399,8 @@ export class CommentList extends EventTarget {
 
   async #deleteThread(thread) {
     const replyCount = thread.replies.length
-    const confirmed = await CommentList.#confirmDeletion(m.viewerClient.comments.deleteTitle(thread.number), m.viewerClient.comments.deleteMessage(replyCount))
+    const warning = thread.root.inReview ? m.viewerClient.review.deleteWarning + ' ' : ''
+    const confirmed = await CommentList.#confirmDeletion(m.viewerClient.comments.deleteTitle(thread.number), warning + m.viewerClient.comments.deleteMessage(replyCount))
     if (!confirmed) return
     const neighbourId = this.#neighbourOf(thread.id)
     try {

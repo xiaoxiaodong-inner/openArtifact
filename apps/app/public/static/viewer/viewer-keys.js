@@ -23,6 +23,7 @@ export class ViewerKeys {
   }
 
   #onKeydown(event) {
+    if (event.target.closest?.('.review-picker') && !(event.key === 'Enter' && (event.metaKey || event.ctrlKey))) return
     if (event.repeat || event.isComposing) return
     const sendsForm = event.key === 'Enter' && (event.metaKey || event.ctrlKey)
     const form = event.target.closest?.('form')
