@@ -108,6 +108,7 @@ export class ArtifactApi {
       params.has('limit') ||
       params.has('offset') ||
       params.has('includeShared') ||
+      params.has('includeStarred') ||
       params.has('author') ||
       params.has('agent') ||
       params.has('visibility') ||
@@ -124,6 +125,7 @@ export class ArtifactApi {
     const visibility = VISIBILITIES.find(candidate => candidate === visibilityParam) ?? null
     const sort = params.get('sort') === 'title' ? 'title' : 'updated'
     const includeShared = params.get('includeShared') === 'true'
+    const includeStarred = params.get('includeStarred') === 'true'
     const page = await this.#context.gate.searchVisible(identity, {
       search: params.get('q') ?? '',
       authorId: params.get('author') || null,
@@ -132,6 +134,7 @@ export class ArtifactApi {
       removed: listsRemoved,
       sort,
       includeShared,
+      includeStarred,
       limit,
       offset,
     })
@@ -143,10 +146,14 @@ export class ArtifactApi {
     ])
     const workspaceNames = new Map(workspaces.flatMap(workspace => (workspace ? [[workspace.workspaceId, workspace.name] as const] : [])))
     return Response.json({
-      artifacts: page.items.map(openedArtifact => ({
-        ...this.#summaryJson(openedArtifact, names),
-        workspaceName: workspaceNames.get(openedArtifact.summary.workspaceId) ?? null,
-      })),
+      artifacts: page.items.map(openedArtifact => {
+        const starredAt = page.starredAtByArtifact.get(openedArtifact.summary.artifactId) ?? null
+        return {
+          ...this.#summaryJson(openedArtifact, names),
+          workspaceName: workspaceNames.get(openedArtifact.summary.workspaceId) ?? null,
+          ...(includeStarred ? { starred: starredAt !== null, starredAt } : {}),
+        }
+      }),
       total: page.total,
       hasMore: page.hasMore,
     })
@@ -156,6 +163,28 @@ export class ArtifactApi {
   async listWorkspace(): Promise<Response> {
     const identity = await this.#context.requireWorkspaceAdmin('see every artifact of the workspace')
     return this.#listResponse(await this.#context.gate.listWorkspace(identity))
+  }
+
+  /** Idempotently stars an artifact for the signed-in person when they hold account-level view access. */
+  async star(request: Request, artifactId: string): Promise<Response> {
+    const identity = await this.#context.requireBrowserSession()
+    const openedArtifact = await this.#context.gate.open(artifactId, identity, request)
+    if (!openedArtifact || !ArtifactGate.canStar(openedArtifact, identity)) throw HttpError.notFound(`artifact ${artifactId}`)
+    const saved = await this.#context.repositories.artifactStars.star(identity.userId, openedArtifact.summary.artifactId, Date.now())
+    return Response.json({ artifactId: saved.artifactId, starred: true, starredAt: saved.starredAt })
+  }
+
+  /** Idempotently removes a personal star without modifying the artifact or leaking private artifact existence. */
+  async unstar(request: Request, artifactId: string): Promise<Response> {
+    const identity = await this.#context.requireBrowserSession()
+    const existingStar = await this.#context.repositories.artifactStars.findStar(identity.userId, artifactId)
+    if (existingStar !== null) {
+      await this.#context.repositories.artifactStars.unstar(identity.userId, artifactId)
+      return Response.json({ artifactId, starred: false })
+    }
+    const openedArtifact = await this.#context.gate.open(artifactId, identity, request)
+    if (!openedArtifact || !ArtifactGate.canStar(openedArtifact, identity)) throw HttpError.notFound(`artifact ${artifactId}`)
+    return Response.json({ artifactId: openedArtifact.summary.artifactId, starred: false })
   }
 
   async read(request: Request, artifactId: string, inspect = false): Promise<Response> {

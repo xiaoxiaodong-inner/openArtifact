@@ -9,6 +9,7 @@ export default /** @satisfies {import('../messages').Messages['shell']} */ ({
     placeholder: 'Search pages…',
     empty: 'No matching pages',
     loading: 'Loading pages…',
+    starredPages: 'Starred',
     pages: 'Pages',
     goTo: 'Go to',
     listAll: search => `List every result for “${search}” on the home page`,

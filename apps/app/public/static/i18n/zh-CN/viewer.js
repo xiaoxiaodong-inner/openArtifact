@@ -17,6 +17,10 @@ export default {
     /** @param {string} name */
     byAuthor: name => `${name} 发布`,
     home: '返回首页',
+    star: '标为星标',
+    unstar: '取消星标',
+    starShort: '星标',
+    starredShort: '已标星',
     commentModeTooltip: '评论模式（C）',
     comment: '评论',
     share: '分享',

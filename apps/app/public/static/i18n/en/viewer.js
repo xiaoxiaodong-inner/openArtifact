@@ -13,6 +13,10 @@ export default /** @satisfies {import('../messages').Messages['viewer']} */ ({
   bar: {
     byAuthor: name => `by ${name}`,
     home: 'Home',
+    star: 'Star this page',
+    unstar: 'Remove star',
+    starShort: 'Star',
+    starredShort: 'Starred',
     commentModeTooltip: 'Comment mode (C)',
     comment: 'Comment',
     share: 'Share',

@@ -42,6 +42,10 @@ export interface ViewerModel {
   olderVersion: OlderVersion | null
   /** Absolute URL of the shown version's entry page, signed for this viewer. */
   artifactUrl: string
+  /** Signed-in viewer holds account-level access and may star this artifact. */
+  canStar?: boolean
+  /** Whether the signed-in viewer has starred this artifact. */
+  isStarred?: boolean
   usercontentOrigin: string
   now: number
 }
@@ -157,6 +161,8 @@ ${PageShell.jsonData('viewer-config', ViewerPage.#viewerConfig(model))}`
         canBrowseSharedData: permissions.canBrowseSharedData,
       },
       removalTakesDown: ViewerPage.#removalTakesDown(model),
+      canStar: Boolean(model.canStar),
+      isStarred: Boolean(model.isStarred),
       viewer: model.identity ? { userId: model.identity.userId, name: model.identity.name } : null,
     }
   }
@@ -191,6 +197,7 @@ ${PageShell.jsonData('viewer-config', ViewerPage.#viewerConfig(model))}`
     ${isVisitor && model.authorName ? html`<span class="viewer-bar__author">${model.m.viewer.bar.byAuthor(model.authorName)}</span>` : ''}
   </div>
   <div class="viewer-bar__end">
+    ${model.canStar ? ViewerPage.#starButton(model) : ''}
     ${isVisitor || permissions.canManageSharing ? '' : ViewerPage.#visibilityBadge(model)}
     ${permissions.canReadComments ? html`<span class="viewer-comment-group">${ViewerPage.#commentCountButton(model.m)}${permissions.canComment ? ViewerPage.#commentModeButton(model) : ''}</span>` : ''}
     ${permissions.canComment && !permissions.canReadComments ? ViewerPage.#commentModeButton(model) : ''}
@@ -260,6 +267,13 @@ ${PageShell.jsonData('viewer-config', ViewerPage.#viewerConfig(model))}`
   static #shareButton(model: ViewerModel): SafeHtml {
     const { visibility } = model.openedArtifact.summary.sharing
     return html`<button type="button" class="xxd-btn viewer-share-button" data-variant="primary" data-size="sm" data-visibility="${visibility}" data-tooltip="${ArtifactLabels.visibility(model.m, visibility)}" data-open-share><span class="viewer-visibility__dot" aria-hidden="true"></span>${model.m.viewer.bar.share}</button>`
+  }
+
+  static #starButton(model: ViewerModel): SafeHtml {
+    const isStarred = Boolean(model.isStarred)
+    const { star, unstar, starredShort, starShort } = model.m.viewer.bar
+    const label = isStarred ? unstar : star
+    return html`<button type="button" class="xxd-btn viewer-star-button" data-variant="ghost" data-size="sm" data-star-button aria-pressed="${String(isStarred)}" aria-label="${label}" data-tooltip="${label}">${PageShell.icon('Star', 16)}<span class="viewer-bar__label" data-star-label>${isStarred ? starredShort : starShort}</span></button>`
   }
 
   static #commentModeButton(model: ViewerModel): SafeHtml {

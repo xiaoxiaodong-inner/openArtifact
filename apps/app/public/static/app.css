@@ -105,16 +105,29 @@ iframe.artifact-cover__preview { position: absolute; inset: 0 auto auto 0; width
 /* Optional static cover image (`_cover.*`): zero iframes, native lazy loading, crisp top-aligned crop. */
 .artifact-cover__image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; transform: none; opacity: 1; pointer-events: none; }
 .xxd-card__media.artifact-cover { border-bottom: 1px solid var(--line); }
-/* Card quick actions float at top-right of the cover on hover/focus without colliding with bottom chips. */
+/* Card quick actions float at top-right of the cover on hover/focus without colliding with bottom chips.
+   A starred card keeps its filled star visible even at rest so important pages stand out while scanning. */
 .artifact-card__actions { position: absolute; inset: var(--space-2) var(--space-2) auto auto; z-index: 2; display: flex; align-items: center; gap: 4px; }
-.artifact-card__action-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--r-sm, 6px); background: var(--paper); color: var(--ink); box-shadow: 0 1px 3px rgb(0 0 0 / .12); cursor: pointer; transition: background-color var(--motion-quick) ease, border-color var(--motion-quick) ease; }
+.artifact-card__action-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--r-sm, 6px); background: var(--paper); color: var(--ink); box-shadow: 0 1px 3px rgb(0 0 0 / .12); cursor: pointer; transition: background-color var(--motion-quick) ease, border-color var(--motion-quick) ease, opacity var(--motion-quick) ease; }
 .artifact-card__action-btn:hover { background: var(--wash); border-color: var(--ink); }
 .artifact-card__action-btn:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.artifact-card__action-star[aria-pressed="true"],
+.artifact-list__star-btn[aria-pressed="true"] { color: #b45309; }
+.artifact-card__action-star[aria-pressed="true"] { border-color: #d97706; background: #fef3c7; }
+.artifact-card__action-star[aria-pressed="true"]:hover { border-color: #b45309; background: #fde68a; }
+[data-theme="dark"] .artifact-card__action-star[aria-pressed="true"],
+[data-theme="dark"] .artifact-list__star-btn[aria-pressed="true"] { color: #fbbf24; }
+[data-theme="dark"] .artifact-card__action-star[aria-pressed="true"] { border-color: #d97706; background: #2b2313; }
+[data-theme="dark"] .artifact-card__action-star[aria-pressed="true"]:hover { border-color: #fbbf24; background: #3a2e16; }
+:is(.artifact-card__action-star, .artifact-list__star-btn)[aria-pressed="true"] .ui-icon { fill: currentColor; }
+/* Keep the star anchored in the top-right corner so a starred card never shows an awkward gap at rest. */
+.artifact-card__action-star { order: 3; }
 @media (hover: hover) and (pointer: fine) {
-  .artifact-card__actions { opacity: 0; transition: opacity var(--motion-quick) ease; }
-  .artifact-card:hover .artifact-card__actions,
-  .artifact-card:focus-within .artifact-card__actions,
-  .artifact-card:has([aria-expanded="true"]) .artifact-card__actions { opacity: 1; }
+  .artifact-card__action-btn { opacity: 0; pointer-events: none; }
+  .artifact-card__action-star[aria-pressed="true"],
+  .artifact-card:hover .artifact-card__action-btn,
+  .artifact-card:focus-within .artifact-card__action-btn,
+  .artifact-card:has([aria-expanded="true"]) .artifact-card__action-btn { opacity: 1; pointer-events: auto; }
 }
 /* Every card carries the same facts in the same places: the title with its version and time at the end of the line,
    then who published it and with which agent. Only a name too long for the card is ever cut short. */
@@ -444,8 +457,8 @@ td .xxd-btn[data-variant="danger-outline"][data-size="xs"]:not(:hover, :focus-vi
   .xxd-segmented { height: auto; }
   .app-brand { min-width: 44px; min-height: 44px; }
   .xxd-select > select { min-width: 44px; }
-  .touch-reach, .comment-pin, .viewer-drawer__handle, .viewer-bar .viewer-share-button, .viewer-count-button, .personal-head__bio-edit, .content-table__check .xxd-check { position: relative; }
-  :is(.touch-reach, .comment-pin, .viewer-drawer__handle, .viewer-bar .viewer-share-button, .viewer-count-button, .personal-head__bio-edit, .content-table__check .xxd-check)::after { content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: max(100%, 44px); translate: -50% -50%; }
+  .touch-reach, .comment-pin, .viewer-drawer__handle, .viewer-bar .viewer-share-button, .viewer-count-button, .viewer-star-button, .personal-head__bio-edit, .content-table__check .xxd-check { position: relative; }
+  :is(.touch-reach, .comment-pin, .viewer-drawer__handle, .viewer-bar .viewer-share-button, .viewer-count-button, .viewer-star-button, .personal-head__bio-edit, .content-table__check .xxd-check)::after { content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, 44px); height: max(100%, 44px); translate: -50% -50%; }
 }
 
 /* On a phone a table's row becomes a small card: what it is on the first line, the rest beneath, actions last. */

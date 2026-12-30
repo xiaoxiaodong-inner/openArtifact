@@ -101,6 +101,12 @@ export default {
     linkCopied: '已复制页面链接',
     copyFailed: '复制链接失败，请重试。',
     /** @param {string} title */
+    starred: title => `已标星「${title}」`,
+    /** @param {string} title */
+    unstarred: title => `已取消星标「${title}」`,
+    /** @param {string} message */
+    starFailed: message => `星标没有保存：${message}`,
+    /** @param {string} title */
     renamed: title => `已重命名为「${title}」`,
     /** @param {string} message */
     renameFailed: message => `重命名失败：${message}`,

@@ -9,6 +9,7 @@ export default {
     placeholder: '搜索页面…',
     empty: '没有找到匹配的页面',
     loading: '正在加载页面…',
+    starredPages: '星标页面',
     pages: '页面',
     goTo: '前往',
     /** @param {string} search */

@@ -143,6 +143,9 @@ export default /** @satisfies {import('../messages').Messages['viewerClient']} *
     renamed: 'Renamed',
     linkCopied: 'Link copied',
     linkCopyFailed: "Couldn't copy. The browser didn't allow clipboard access",
+    starred: 'Starred',
+    unstarred: 'Removed star',
+    starFailed: reason => `Couldn't update star. ${reason}`,
     removeFailed: ({ takesDown, reason }) => `${takesDown ? "Couldn't take it down" : "Couldn't delete it"}. ${reason}`,
   },
   data: {

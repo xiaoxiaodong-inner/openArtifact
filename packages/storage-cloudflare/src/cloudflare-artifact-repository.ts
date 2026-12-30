@@ -4,6 +4,7 @@ import {
   ArtifactRemoval,
   COVER_IMAGE_PATHS,
   ShortId,
+  type ArtifactCrossWorkspaceSearch,
   type ArtifactFile,
   type ArtifactRepository,
   type ArtifactSearchPage,
@@ -24,8 +25,7 @@ import { CloudflareShareCardImages } from './cloudflare-share-card-images.ts'
 
 const COVER_PATHS_SQL = COVER_IMAGE_PATHS.map(path => `'${path}'`).join(', ')
 
-const SUMMARY_SELECT = `
-  SELECT artifacts.id, artifacts.short_id, artifacts.slug, artifacts.workspace_id, artifacts.title, artifacts.author_id, artifacts.visibility,
+const SUMMARY_COLUMNS = `artifacts.id, artifacts.short_id, artifacts.slug, artifacts.workspace_id, artifacts.title, artifacts.author_id, artifacts.visibility,
          artifacts.workspace_grant_role, artifacts.public_link_expires_at, artifacts.public_link_password_hash, artifacts.anonymous_write_enabled,
          artifacts.public_link_shows_comments, artifacts.listed, COALESCE(artifacts.summary, artifact_versions.excerpt) AS summary, artifacts.share_text,
          artifacts.current_version, artifacts.updated_at, artifact_versions.published_via,
@@ -34,10 +34,20 @@ const SUMMARY_SELECT = `
          (SELECT artifact_files.path FROM artifact_files
           WHERE artifact_files.artifact_id = artifacts.id AND artifact_files.upload_id = artifacts.current_upload_id
             AND artifact_files.path IN (${COVER_PATHS_SQL})
-          LIMIT 1) AS cover_path
-  FROM artifacts
+          LIMIT 1) AS cover_path`
+
+const SUMMARY_FROM = `FROM artifacts
   JOIN workspaces ON workspaces.id = artifacts.workspace_id AND workspaces.deleted_at IS NULL
   JOIN artifact_versions ON artifact_versions.artifact_id = artifacts.id AND artifact_versions.version = artifacts.current_version`
+
+const SUMMARY_SELECT = `
+  SELECT ${SUMMARY_COLUMNS}
+  ${SUMMARY_FROM}`
+
+const STARRED_SUMMARY_SELECT = `
+  SELECT ${SUMMARY_COLUMNS}, artifact_stars.starred_at
+  ${SUMMARY_FROM}
+  JOIN artifact_stars ON artifact_stars.artifact_id = artifacts.id`
 
 interface SummaryRow {
   id: string
@@ -64,6 +74,10 @@ interface SummaryRow {
   removed_by: string | null
   removed_as_admin: number | null
   cover_path: string | null
+}
+
+interface StarredSummaryRow extends SummaryRow {
+  starred_at: number
 }
 
 // Removed long enough ago, or in a workspace deleted long enough ago; binds the cutoff twice.
@@ -260,11 +274,7 @@ export class CloudflareArtifactRepository implements ArtifactRepository {
     return summaryRows.map(summaryRow => CloudflareArtifactRepository.#summaryOf(summaryRow))
   }
 
-  async searchWorkspace(workspaceId: string, query: ArtifactWorkspaceSearch): Promise<ArtifactSearchPage> {
-    const conditions: string[] = ['artifacts.workspace_id = ?']
-    const bindings: unknown[] = [workspaceId]
-    if (query.removed === true) conditions.push('artifacts.removed_at IS NOT NULL')
-    else if (query.removed === false) conditions.push('artifacts.removed_at IS NULL')
+  static #appendFilterConditions(query: ArtifactCrossWorkspaceSearch, conditions: string[], bindings: unknown[]): { needsAuthorJoin: boolean } {
     if (query.authorId) {
       conditions.push('artifacts.author_id = ?')
       bindings.push(query.authorId)
@@ -280,6 +290,23 @@ export class CloudflareArtifactRepository implements ArtifactRepository {
       conditions.push('artifacts.visibility = ?')
       bindings.push(query.visibility)
     }
+    const searchText = query.search?.trim() ?? ''
+    if (searchText !== '') {
+      const pattern = CloudflareArtifactRepository.#likePattern(searchText)
+      conditions.push(
+        `(lower(artifacts.title) LIKE ? ESCAPE '\\' OR lower(artifacts.slug) LIKE ? ESCAPE '\\' OR lower(COALESCE(artifacts.summary, artifact_versions.excerpt, '')) LIKE ? ESCAPE '\\' OR lower(COALESCE(artifact_versions.published_via, '')) LIKE ? ESCAPE '\\' OR lower(COALESCE(author_user.name, '')) LIKE ? ESCAPE '\\')`,
+      )
+      bindings.push(pattern, pattern, pattern, pattern, pattern)
+      return { needsAuthorJoin: true }
+    }
+    return { needsAuthorJoin: false }
+  }
+
+  async searchWorkspace(workspaceId: string, query: ArtifactWorkspaceSearch): Promise<ArtifactSearchPage> {
+    const conditions: string[] = ['artifacts.workspace_id = ?']
+    const bindings: unknown[] = [workspaceId]
+    if (query.removed === true) conditions.push('artifacts.removed_at IS NOT NULL')
+    else if (query.removed === false) conditions.push('artifacts.removed_at IS NULL')
     if (query.visibleToUserId) {
       conditions.push(
         `(artifacts.visibility IN ('workspace', 'public_link') OR artifacts.author_id = ? OR (artifacts.visibility = 'specified' AND EXISTS (SELECT 1 FROM artifact_grants WHERE artifact_grants.artifact_id = artifacts.id AND artifact_grants.user_id = ?)))`,
@@ -294,16 +321,9 @@ export class CloudflareArtifactRepository implements ArtifactRepository {
         bindings.push(query.restorableBy.userId)
       }
     }
-    const searchText = query.search?.trim() ?? ''
-    if (searchText !== '') {
-      const pattern = CloudflareArtifactRepository.#likePattern(searchText)
-      conditions.push(
-        `(lower(artifacts.title) LIKE ? ESCAPE '\\' OR lower(artifacts.slug) LIKE ? ESCAPE '\\' OR lower(COALESCE(artifacts.summary, artifact_versions.excerpt, '')) LIKE ? ESCAPE '\\' OR lower(COALESCE(artifact_versions.published_via, '')) LIKE ? ESCAPE '\\' OR lower(COALESCE(author_user.name, '')) LIKE ? ESCAPE '\\')`,
-      )
-      bindings.push(pattern, pattern, pattern, pattern, pattern)
-    }
+    const { needsAuthorJoin } = CloudflareArtifactRepository.#appendFilterConditions(query, conditions, bindings)
     const whereSql = `WHERE ${conditions.join(' AND ')}`
-    const authorJoin = searchText !== '' ? 'LEFT JOIN "user" AS author_user ON author_user.id = artifacts.author_id' : ''
+    const authorJoin = needsAuthorJoin ? 'LEFT JOIN "user" AS author_user ON author_user.id = artifacts.author_id' : ''
     const orderSql = query.sort === 'title' ? 'ORDER BY lower(artifacts.title) ASC, artifacts.updated_at DESC' : 'ORDER BY artifacts.updated_at DESC, artifacts.rowid DESC'
     const limit = Math.max(1, Math.min(200, Math.floor(query.limit)))
     const offset = Math.max(0, Math.floor(query.offset))
@@ -341,33 +361,46 @@ export class CloudflareArtifactRepository implements ArtifactRepository {
     return summaryRows.map(CloudflareArtifactRepository.#summaryOf)
   }
 
-  async searchGrantedTo(userId: string, search: string, limit: number): Promise<ArtifactSummary[]> {
-    const capped = Math.max(1, Math.min(200, Math.floor(limit)))
-    const searchText = search.trim()
-    if (searchText === '') {
-      const { results: summaryRows } = await this.#db
-        .prepare(
-          `${SUMMARY_SELECT} JOIN artifact_grants ON artifact_grants.artifact_id = artifacts.id
-           WHERE artifact_grants.user_id = ? AND artifacts.removed_at IS NULL AND artifacts.visibility != 'private'
-           ORDER BY artifacts.updated_at DESC, artifacts.rowid DESC LIMIT ?`,
-        )
-        .bind(userId, capped)
-        .all<SummaryRow>()
-      return summaryRows.map(CloudflareArtifactRepository.#summaryOf)
-    }
-    const pattern = CloudflareArtifactRepository.#likePattern(searchText)
+  async searchGrantedTo(userId: string, query: ArtifactCrossWorkspaceSearch | string, limit?: number): Promise<ArtifactSummary[]> {
+    const normalized: ArtifactCrossWorkspaceSearch = typeof query === 'string' ? { search: query } : query
+    const conditions = ['artifact_grants.user_id = ?', 'artifacts.removed_at IS NULL', "artifacts.visibility != 'private'"]
+    const bindings: unknown[] = [userId]
+    const { needsAuthorJoin } = CloudflareArtifactRepository.#appendFilterConditions(normalized, conditions, bindings)
+    const authorJoin = needsAuthorJoin ? 'LEFT JOIN "user" AS author_user ON author_user.id = artifacts.author_id' : ''
+    const limitSql = limit !== undefined ? ' LIMIT ?' : ''
+    if (limit !== undefined) bindings.push(Math.max(1, Math.min(200, Math.floor(limit))))
     const { results: summaryRows } = await this.#db
       .prepare(
         `${SUMMARY_SELECT}
          JOIN artifact_grants ON artifact_grants.artifact_id = artifacts.id
-         LEFT JOIN "user" AS author_user ON author_user.id = artifacts.author_id
-         WHERE artifact_grants.user_id = ? AND artifacts.removed_at IS NULL AND artifacts.visibility != 'private'
-           AND (lower(artifacts.title) LIKE ? ESCAPE '\\' OR lower(artifacts.slug) LIKE ? ESCAPE '\\' OR lower(COALESCE(artifacts.summary, artifact_versions.excerpt, '')) LIKE ? ESCAPE '\\' OR lower(COALESCE(artifact_versions.published_via, '')) LIKE ? ESCAPE '\\' OR lower(COALESCE(author_user.name, '')) LIKE ? ESCAPE '\\')
-         ORDER BY artifacts.updated_at DESC, artifacts.rowid DESC LIMIT ?`,
+         ${authorJoin}
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY artifacts.updated_at DESC, artifacts.rowid DESC${limitSql}`,
       )
-      .bind(userId, pattern, pattern, pattern, pattern, pattern, capped)
+      .bind(...bindings)
       .all<SummaryRow>()
     return summaryRows.map(CloudflareArtifactRepository.#summaryOf)
+  }
+
+  async listStarredBy(userId: string): Promise<{ summary: ArtifactSummary; starredAt: number }[]> {
+    return this.searchStarredBy(userId, {})
+  }
+
+  async searchStarredBy(userId: string, query: ArtifactCrossWorkspaceSearch): Promise<{ summary: ArtifactSummary; starredAt: number }[]> {
+    const conditions = ['artifact_stars.user_id = ?', 'artifacts.removed_at IS NULL']
+    const bindings: unknown[] = [userId]
+    const { needsAuthorJoin } = CloudflareArtifactRepository.#appendFilterConditions(query, conditions, bindings)
+    const authorJoin = needsAuthorJoin ? 'LEFT JOIN "user" AS author_user ON author_user.id = artifacts.author_id' : ''
+    const { results } = await this.#db
+      .prepare(
+        `${STARRED_SUMMARY_SELECT}
+         ${authorJoin}
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY artifact_stars.starred_at DESC, artifact_stars.rowid DESC`,
+      )
+      .bind(...bindings)
+      .all<StarredSummaryRow>()
+    return results.map(row => ({ summary: CloudflareArtifactRepository.#summaryOf(row), starredAt: row.starred_at }))
   }
 
   async fileBytesByArtifact(workspaceId: string): Promise<Map<string, number>> {
