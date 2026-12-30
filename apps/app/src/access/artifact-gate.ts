@@ -100,6 +100,11 @@ export class ArtifactGate {
     throw identity ? HttpError.forbidden(action) : HttpError.unauthorized()
   }
 
+  /** Account-level access inside the artifact's workspace or grant circle (excludes public-link-only visits). */
+  static canStar(openedArtifact: OpenedArtifact, identity: Identity | null): boolean {
+    return identity !== null && openedArtifact.permissions.canView && openedArtifact.permissions.canSeeVersions
+  }
+
   /** The artifacts of the identity's current workspace that they may view, most recently updated first. */
   async listVisible(identity: Identity): Promise<OpenedArtifact[]> {
     return (await this.listWorkspace(identity)).filter(openedArtifact => openedArtifact.permissions.canView)
@@ -123,7 +128,7 @@ export class ArtifactGate {
 
   /**
    * SQL-backed search and pagination across visible artifacts of the current workspace, optionally merged with
-   * active artifacts granted to the user from other workspaces (used by ⌘K and paginated API callers).
+   * active artifacts granted to or starred by the user from other workspaces (used by ⌘K and paginated API callers).
    */
   async searchVisible(
     identity: Identity,
@@ -135,13 +140,15 @@ export class ArtifactGate {
       removed?: boolean
       sort?: 'updated' | 'title'
       includeShared?: boolean
+      includeStarred?: boolean
       limit: number
       offset: number
     },
-  ): Promise<{ items: OpenedArtifact[]; total: number; hasMore: boolean }> {
+  ): Promise<{ items: OpenedArtifact[]; total: number; hasMore: boolean; starredAtByArtifact: Map<string, number> }> {
     const workspaceId = identity.membership.workspace.workspaceId
     const isAdmin = identity.membership.role === 'admin'
-    const [workspacePage, sharedSummaries, grantsOfUser] = await Promise.all([
+    const wantsStarred = Boolean(query.includeStarred && !query.removed)
+    const [workspacePage, sharedSummaries, starredRows, grantsOfUser] = await Promise.all([
       this.#repositories.artifacts.searchWorkspace(workspaceId, {
         search: query.search,
         authorId: query.authorId ?? null,
@@ -157,6 +164,9 @@ export class ArtifactGate {
       query.includeShared && !query.removed
         ? this.#repositories.artifacts.searchGrantedTo(identity.userId, query.search, query.limit)
         : Promise.resolve([]),
+      wantsStarred
+        ? this.#repositories.artifacts.searchStarredBy(identity.userId, query.search, query.limit)
+        : Promise.resolve([]),
       this.#repositories.artifactAccess.listGrantsOfUser(identity.userId),
     ])
     const grantRoleByArtifact = new Map(grantsOfUser.map(grant => [grant.artifactId, grant.role]))
@@ -164,21 +174,41 @@ export class ArtifactGate {
     const openedWorkspace = (
       await Promise.all(workspacePage.items.map(summary => this.#opened(summary, identity, grantRoleByArtifact.get(summary.artifactId) ?? null, false)))
     ).filter(opened => opened.permissions[permissionCheck])
-    if (!query.includeShared || sharedSummaries.length === 0) {
-      return { items: openedWorkspace, total: workspacePage.total, hasMore: query.offset + workspacePage.items.length < workspacePage.total }
+    const starredAtByArtifact = new Map<string, number>()
+    const openedStarred = wantsStarred
+      ? (
+          await Promise.all(
+            starredRows.map(async row => ({
+              opened: await this.#opened(row.summary, identity, grantRoleByArtifact.get(row.summary.artifactId) ?? null, false),
+              starredAt: row.starredAt,
+            })),
+          )
+        ).filter(({ opened }) => ArtifactGate.canStar(opened, identity))
+      : []
+    for (const { opened, starredAt } of openedStarred) starredAtByArtifact.set(opened.summary.artifactId, starredAt)
+    if (!query.includeShared && !wantsStarred) {
+      return { items: openedWorkspace, total: workspacePage.total, hasMore: query.offset + workspacePage.items.length < workspacePage.total, starredAtByArtifact }
     }
     const seen = new Set(openedWorkspace.map(item => item.summary.artifactId))
-    const extraSharedSummaries = sharedSummaries.filter(summary => summary.workspaceId !== workspaceId && !seen.has(summary.artifactId))
+    const extraSharedSummaries = query.includeShared
+      ? sharedSummaries.filter(summary => summary.workspaceId !== workspaceId && !seen.has(summary.artifactId))
+      : []
     const openedShared = (
       await Promise.all(extraSharedSummaries.map(summary => this.#opened(summary, identity, grantRoleByArtifact.get(summary.artifactId) ?? null, false)))
     ).filter(opened => opened.permissions.canView)
+    for (const item of openedShared) seen.add(item.summary.artifactId)
+    const extraStarredOutsideWorkspace = openedStarred.filter(({ opened }) => opened.summary.workspaceId !== workspaceId && !seen.has(opened.summary.artifactId))
     const compare =
       query.sort === 'title'
         ? (left: OpenedArtifact, right: OpenedArtifact) => left.summary.title.localeCompare(right.summary.title) || right.summary.updatedAt - left.summary.updatedAt
         : (left: OpenedArtifact, right: OpenedArtifact) => right.summary.updatedAt - left.summary.updatedAt
-    const combined = [...openedWorkspace, ...openedShared].sort(compare).slice(0, query.limit)
-    const total = workspacePage.total + openedShared.length
-    return { items: combined, total, hasMore: query.offset + combined.length < total }
+    const unstarred = [...openedWorkspace, ...openedShared].filter(item => !starredAtByArtifact.has(item.summary.artifactId)).sort(compare)
+    const starredOrdered = openedStarred.map(({ opened }) => opened)
+    const combined = wantsStarred
+      ? [...starredOrdered, ...unstarred].slice(0, query.limit)
+      : [...openedWorkspace, ...openedShared].sort(compare).slice(0, query.limit)
+    const total = workspacePage.total + openedShared.length + extraStarredOutsideWorkspace.length
+    return { items: combined, total, hasMore: query.offset + combined.length < total, starredAtByArtifact }
   }
 
   /** The artifacts granted to the identity one by one that it may view, from every workspace. */
@@ -187,6 +217,22 @@ export class ArtifactGate {
     const grantRoleByArtifact = new Map(grantsOfUser.map(grant => [grant.artifactId, grant.role]))
     const openedArtifacts = await Promise.all(summaries.map(summary => this.#opened(summary, identity, grantRoleByArtifact.get(summary.artifactId) ?? null, false)))
     return openedArtifacts.filter(openedArtifact => openedArtifact.permissions.canView)
+  }
+
+  /** The active artifacts starred by the identity that they still hold account-level access to, most recently starred first. */
+  async listStarred(identity: Identity): Promise<{ artifact: OpenedArtifact; starredAt: number }[]> {
+    const [starredRows, grantsOfUser] = await Promise.all([
+      this.#repositories.artifacts.listStarredBy(identity.userId),
+      this.#repositories.artifactAccess.listGrantsOfUser(identity.userId),
+    ])
+    const grantRoleByArtifact = new Map(grantsOfUser.map(grant => [grant.artifactId, grant.role]))
+    const opened = await Promise.all(
+      starredRows.map(async row => ({
+        artifact: await this.#opened(row.summary, identity, grantRoleByArtifact.get(row.summary.artifactId) ?? null, false),
+        starredAt: row.starredAt,
+      })),
+    )
+    return opened.filter(({ artifact }) => ArtifactGate.canStar(artifact, identity))
   }
 
   /** A cookie that proves the public link's password was entered; changing the password invalidates it. */

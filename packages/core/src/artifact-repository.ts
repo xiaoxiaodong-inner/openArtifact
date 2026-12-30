@@ -184,6 +184,10 @@ export interface ArtifactRepository extends ArtifactFileSource {
   listGrantedTo(userId: string): Promise<ArtifactSummary[]>
   /** Searches active artifacts granted to the user across every workspace, bounded by `limit`. */
   searchGrantedTo(userId: string, search: string, limit: number): Promise<ArtifactSummary[]>
+  /** Active artifacts starred by the user across every workspace, most recently starred first. */
+  listStarredBy(userId: string): Promise<{ summary: ArtifactSummary; starredAt: number }[]>
+  /** Searches active artifacts starred by the user across every workspace, most recently starred first. */
+  searchStarredBy(userId: string, search: string, limit: number): Promise<{ summary: ArtifactSummary; starredAt: number }[]>
   /** Total stored file bytes across all versions for each artifact in the workspace. */
   fileBytesByArtifact(workspaceId: string): Promise<Map<string, number>>
   /** The author's active artifacts they put on their personal page, in every workspace, most recently updated first. */

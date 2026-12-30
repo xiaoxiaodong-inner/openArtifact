@@ -43,6 +43,7 @@ const ICON_SHAPES = {
   Settings: '<path d="M4 7h8m4 0h4M4 17h3m4 0h9"/><path d="M12 4v6m-5 4v6"/>',
   Share2: '<circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.7 7.6-4.4m-7.6 7 7.6 4.4"/>',
   ShieldCheck: '<path d="M12 3 4.5 6v6c0 4 3 7 7.5 9 4.5-2 7.5-5 7.5-9V6Z"/><path d="m8 11.5 3 3 5-5"/>',
+  Star: '<path d="m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.3-5.7-3-5.7 3 1.1-6.3-4.6-4.5 6.4-.9Z"/>',
   Trash2: '<path d="M4 6.5h16M9 6.5V3.5h6v3"/><path d="M6 6.5v14h12v-14"/><path d="M10 10v7m4-7v7"/>',
   TriangleAlert: '<path d="m12 3 10 18H2Z"/><path d="M12 9v5m0 3h.01"/>',
   UserMinus: '<circle cx="9" cy="7" r="3.5"/><path d="M3.5 20v-3a5.5 5.5 0 0 1 11 0v3"/><path d="M16 11h6"/>',

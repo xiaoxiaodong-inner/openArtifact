@@ -48,6 +48,9 @@ button.viewer-visibility { cursor: pointer; }
 /* No open comments shows the icon alone; the button's label still says the count to a screen reader. */
 .viewer-count:empty, .viewer-count[data-zero] { display: none; }
 .viewer-comment-mode[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--paper); }
+.viewer-star-button[aria-pressed="true"] { border-color: #d97706; background: #fef3c7; color: #b45309; }
+[data-theme="dark"] .viewer-star-button[aria-pressed="true"] { border-color: rgb(251 191 36 / .45); background: rgb(251 191 36 / .16); color: #fbbf24; }
+.viewer-star-button[aria-pressed="true"] .ui-icon { fill: currentColor; }
 .viewer-sign-in, .viewer-bar__cta { white-space: nowrap; }
 .viewer-more-menu__visibility { display: none; }
 .viewer-more-menu__note { display: flex; align-items: flex-start; gap: var(--space-1-5); max-width: 320px; color: var(--muted); font-weight: var(--weight-regular); white-space: normal; }
@@ -260,7 +263,8 @@ button.viewer-visibility { cursor: pointer; }
   .viewer-bar__label, .viewer-bar__end > .viewer-visibility, .viewer-bar__workspace, .viewer-bar__crumb { display: none; }
   .viewer-bar { height: 52px; }
   .viewer-bar__cta { display: none; }
-  .viewer-bar .viewer-share-button, .viewer-comment-group { height: 34px; min-height: 34px; border-radius: 999px; }
+  .viewer-bar .viewer-share-button, .viewer-bar .viewer-star-button, .viewer-comment-group { height: 34px; min-height: 34px; border-radius: 999px; }
+  .viewer-bar .viewer-star-button.xxd-btn { display: inline-flex; align-items: center; justify-content: center; width: 34px; min-width: 34px; padding: 0; gap: 0; margin-inline-end: 4px; }
   .viewer-comment-mode { padding-inline: var(--space-2); }
   .viewer-more-menu__visibility { display: block; }
   .viewer-bar__end { gap: 0; }

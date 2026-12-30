@@ -1,4 +1,4 @@
-import { api, confirmArtifactRemoval, m, readJsonData, removalText, removeArtifact, renderServerTimes, restoreArtifact, userMessageOf } from './common.js'
+import { api, confirmArtifactRemoval, element, icon, m, readJsonData, removalText, removeArtifact, renderServerTimes, restoreArtifact, userMessageOf } from './common.js'
 
 const homeConfig = readJsonData('home-config')
 
@@ -61,15 +61,97 @@ async function purgeFromList(purgeButton) {
 }
 
 function adjustRemovedCount(delta) {
-  const removedCount = document.querySelector('[data-removed-count] .xxd-badge')
-  if (!removedCount) return
-  const remaining = Math.max(0, Number(removedCount.textContent) + delta)
-  removedCount.textContent = remaining > 0 ? String(remaining) : ''
-  removedCount.title = m.client.home.artifactCount(remaining)
+  adjustSidebarCount('[data-removed-count] .xxd-badge', delta)
+}
+
+function adjustStarredCount(delta) {
+  adjustSidebarCount('[data-starred-count] .xxd-badge', delta)
+}
+
+function adjustSidebarCount(selector, delta) {
+  const badge = document.querySelector(selector)
+  if (!badge) return
+  const remaining = Math.max(0, Number(badge.textContent) + delta)
+  badge.textContent = remaining > 0 ? String(remaining) : ''
+  badge.title = m.client.home.artifactCount(remaining)
 }
 
 function showOneFewerRemoved() {
   adjustRemovedCount(-1)
+}
+
+function applyStarButtonState(button, starred) {
+  const title = button.dataset.title ?? ''
+  const label = starred ? m.home.cardActions.unstar(title) : m.home.cardActions.star(title)
+  button.setAttribute('aria-pressed', String(starred))
+  button.setAttribute('aria-label', label)
+  button.title = label
+  button.closest('[data-artifact-card]')?.toggleAttribute('data-starred', starred)
+}
+
+async function undoUnstar(artifactId) {
+  try {
+    await api(`/api/artifacts/${encodeURIComponent(artifactId)}/star`, { method: 'PUT' })
+    location.reload()
+  } catch (error) {
+    Xxd.toast(m.client.home.undoFailed(userMessageOf(error)), { tone: 'danger' })
+  }
+}
+
+function renderEmptyStarredState() {
+  const grid = document.querySelector('[data-artifact-grid]')
+  if (!grid) return
+  const container = grid.closest('.xxd-table-wrap') ?? grid
+  const { title, text } = m.home.empty.filters.starred
+  const empty = element(
+    'section',
+    { className: 'xxd-empty' },
+    icon('Star', 24),
+    element('h2', { className: 'xxd-empty__title' }, title),
+    element('p', { className: 'xxd-empty__text' }, text),
+    element('div', { className: 'xxd-empty__actions xxd-cluster' }, element('a', { className: 'xxd-btn', href: '/' }, m.home.empty.viewAll)),
+  )
+  container.replaceWith(empty)
+  document.querySelector('.home-more')?.remove()
+  document.querySelector('.home-header .home-count')?.remove()
+}
+
+async function toggleStarFromHome(starButton) {
+  if (starButton.getAttribute('aria-busy') === 'true') return
+  const artifactId = starButton.dataset.starArtifact
+  const title = starButton.dataset.title ?? ''
+  if (!artifactId) return
+  const wasStarred = starButton.getAttribute('aria-pressed') === 'true'
+  const nextStarred = !wasStarred
+  starButton.setAttribute('aria-busy', 'true')
+  applyStarButtonState(starButton, nextStarred)
+  adjustStarredCount(nextStarred ? 1 : -1)
+  try {
+    await api(`/api/artifacts/${encodeURIComponent(artifactId)}/star`, { method: nextStarred ? 'PUT' : 'DELETE' })
+    if (document.querySelector('[data-starred-count][aria-current="page"]') !== null && !nextStarred) {
+      const card = starButton.closest('[data-artifact-card]')
+      card?.remove()
+      const countEl = document.querySelector('.home-header .home-count')
+      if (countEl) {
+        const nextCount = Math.max(0, Number(countEl.textContent) - 1)
+        countEl.textContent = String(nextCount)
+      }
+      const grid = document.querySelector('[data-artifact-grid]')
+      if (grid && grid.children.length === 0 && !document.querySelector('[data-load-more]')) renderEmptyStarredState()
+      Xxd.toast(m.client.home.unstarred(title), {
+        tone: 'success',
+        action: { label: m.client.home.undo, onClick: () => undoUnstar(artifactId) },
+      })
+    } else {
+      Xxd.toast(nextStarred ? m.client.home.starred(title) : m.client.home.unstarred(title), { tone: 'success' })
+    }
+  } catch (error) {
+    applyStarButtonState(starButton, wasStarred)
+    adjustStarredCount(wasStarred ? 1 : -1)
+    Xxd.toast(m.client.home.starFailed(userMessageOf(error)), { tone: 'danger' })
+  } finally {
+    starButton.removeAttribute('aria-busy')
+  }
 }
 
 async function copyArtifactLink(button) {
@@ -125,7 +207,9 @@ function wireRenameDialog() {
         if (nextUrl) {
           for (const copyBtn of card.querySelectorAll('[data-copy-artifact-url]')) copyBtn.dataset.copyArtifactUrl = nextUrl
         }
-        for (const actionBtn of card.querySelectorAll('[data-rename-artifact], [data-remove-artifact]')) actionBtn.dataset.title = updated.title
+        for (const actionBtn of card.querySelectorAll('[data-rename-artifact], [data-remove-artifact], [data-star-artifact]')) actionBtn.dataset.title = updated.title
+        const starBtn = card.querySelector('[data-star-artifact]')
+        if (starBtn) applyStarButtonState(starBtn, starBtn.getAttribute('aria-pressed') === 'true')
         const moreBtn = card.querySelector('[data-xxd-menu]')
         if (moreBtn) {
           const nextMoreLabel = m.home.cardActions.more(updated.title)
@@ -161,7 +245,9 @@ async function removeFromHome(removeButton) {
   if (!(await confirmArtifactRemoval(title, takesDown))) return
   try {
     await removeArtifact(artifactId)
-    document.querySelector(`[data-artifact-card="${CSS.escape(artifactId)}"]`)?.remove()
+    const card = document.querySelector(`[data-artifact-card="${CSS.escape(artifactId)}"]`)
+    if (card?.hasAttribute('data-starred')) adjustStarredCount(-1)
+    card?.remove()
     adjustRemovedCount(1)
     const countEl = document.querySelector('.home-header .home-count')
     if (countEl) {
@@ -467,6 +553,13 @@ const openRenameDialog = wireRenameDialog()
 const syncRemovedBatch = wireRemovedBatchBar()
 // Delegated, because more cards and rows arrive after the page loads.
 document.addEventListener('click', event => {
+  const starButton = event.target.closest('[data-star-artifact]')
+  if (starButton) {
+    event.preventDefault()
+    event.stopPropagation()
+    toggleStarFromHome(starButton)
+    return
+  }
   const copyButton = event.target.closest('[data-copy-artifact-url]')
   if (copyButton) {
     event.preventDefault()

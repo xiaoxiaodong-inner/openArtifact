@@ -21,6 +21,7 @@ export class ViewerTopBar extends EventTarget {
     bar.querySelector('[data-copy-artifact-link]')?.addEventListener('click', () => this.#copyLink())
     bar.querySelector('[data-remove-artifact]')?.addEventListener('click', () => this.#remove())
     bar.querySelector('[data-open-data]')?.addEventListener('click', openData)
+    bar.querySelector('[data-star-button]')?.addEventListener('click', () => this.#toggleStar())
     new ResizeObserver(() => this.#offerFullTitleWhenCut()).observe(this.#title)
   }
 
@@ -105,6 +106,34 @@ export class ViewerTopBar extends EventTarget {
       this.#showTitle(previousTitle)
       Xxd.toast(userMessageOf(error), { tone: 'danger', within: this.#stage })
     }
+  }
+
+  async #toggleStar() {
+    const button = this.#bar.querySelector('[data-star-button]')
+    if (!button || button.getAttribute('aria-busy') === 'true') return
+    const wasStarred = Boolean(this.#config.isStarred)
+    const nextStarred = !wasStarred
+    button.setAttribute('aria-busy', 'true')
+    this.#renderStar(button, nextStarred)
+    try {
+      await api(`/api/artifacts/${encodeURIComponent(this.#config.artifactId)}/star`, { method: nextStarred ? 'PUT' : 'DELETE' })
+      this.#config.isStarred = nextStarred
+      Xxd.toast(nextStarred ? m.viewerClient.topBar.starred : m.viewerClient.topBar.unstarred, { tone: 'success', within: this.#stage })
+    } catch (error) {
+      this.#renderStar(button, wasStarred)
+      Xxd.toast(m.viewerClient.topBar.starFailed(userMessageOf(error)), { tone: 'danger', within: this.#stage })
+    } finally {
+      button.removeAttribute('aria-busy')
+    }
+  }
+
+  #renderStar(button, starred) {
+    const label = starred ? m.viewer.bar.unstar : m.viewer.bar.star
+    button.setAttribute('aria-pressed', String(starred))
+    button.setAttribute('aria-label', label)
+    button.dataset.tooltip = label
+    const text = button.querySelector('[data-star-label]')
+    if (text) text.textContent = starred ? m.viewer.bar.starredShort : m.viewer.bar.starShort
   }
 
   async #copyLink() {

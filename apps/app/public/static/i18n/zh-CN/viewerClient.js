@@ -195,6 +195,10 @@ export default {
     renamed: '已重命名',
     linkCopied: '已复制链接',
     linkCopyFailed: '复制不了，浏览器没给剪贴板权限',
+    starred: '已标星',
+    unstarred: '已取消星标',
+    /** @param {string} reason */
+    starFailed: reason => `星标没有保存：${reason}`,
     /** @param {{ takesDown: boolean, reason: string }} p */
     removeFailed: ({ takesDown, reason }) => `${takesDown ? '下架' : '删除'}没有成功：${reason}`,
   },

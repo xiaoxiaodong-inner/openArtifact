@@ -2,6 +2,7 @@
 export default {
   filters: {
     all: '全部',
+    starred: '星标',
     mine: '我发布的',
     shared: '分享给我的',
     removed: '最近删除',
@@ -10,6 +11,7 @@ export default {
   },
   filterDescriptions: {
     all: '这个工作区里的人和他们的 agent 发布的页面。',
+    starred: '你标为重要的页面，跨工作区汇总，仅自己可见。',
     mine: '你发布的，和你的 agent 代你发布的。',
     shared: '作者把你加进分享名单的页面，不论它在哪个工作区。',
     removed: '删除后所有人都看不到。30 天内可以恢复，之后彻底删除；也可以现在就永久删除，立即释放存储空间。',
@@ -52,6 +54,10 @@ export default {
     nextPage: '下一页',
   },
   cardActions: {
+    /** @param {string} title */
+    star: title => `标为星标：「${title}」`,
+    /** @param {string} title */
+    unstar: title => `取消星标：「${title}」`,
     copyLink: '复制链接',
     rename: '重命名',
     /** @param {string} title */
@@ -75,7 +81,7 @@ export default {
     selected: ({ label, value }) => `${label}: ${value}`,
     resetAll: '清除筛选',
     sort: '排序',
-    sorts: { updated: '最近更新', title: '按标题', comments: '待处理评论最多' },
+    sorts: { starred: '最近标星', updated: '最近更新', title: '按标题', comments: '待处理评论最多' },
     /** @param {{ label: string, count: number }} p */
     withCount: ({ label, count }) => `${label}（${count}）`,
     /** @param {string} label */
@@ -116,6 +122,7 @@ export default {
     inviteMembers: '邀请成员',
     filters: {
       all: { title: '还没有页面', text: '在「Agent 接入」里连接你的 agent，然后让它把设计稿、报告或看板发布到这里。' },
+      starred: { title: '还没有星标页面', text: '在页面卡片、列表行或阅读页顶栏点一下星标，就能把重要页面固定在这里，随时快速找回。' },
       mine: { title: '你还没有发布页面', text: '连接你的 agent，让它把页面发布到这里。' },
       shared: { title: '还没有人把页面分享给你', text: '作者在分享设置里加上你之后，会出现在这里。' },
       removed: { title: '没有可以恢复的页面', text: '你删除的页面会在这里留 30 天。' },

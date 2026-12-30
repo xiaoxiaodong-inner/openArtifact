@@ -4,6 +4,7 @@ const artifacts = (/** @type {number} */ count) => `${count} ${count === 1 ? 'ar
 export default /** @satisfies {import('../messages').Messages['home']} */ ({
   filters: {
     all: 'All',
+    starred: 'Starred',
     mine: 'Published by me',
     shared: 'Shared with me',
     removed: 'Recently deleted',
@@ -12,6 +13,7 @@ export default /** @satisfies {import('../messages').Messages['home']} */ ({
   },
   filterDescriptions: {
     all: 'Artifacts published by the people in this workspace and their agents.',
+    starred: 'Pages you starred, collected across workspaces and visible only to you.',
     mine: 'What you published, and what your agents published for you.',
     shared: 'Artifacts whose authors added you to the share list, whichever workspace they are in.',
     removed: 'Deleted artifacts are hidden from everyone. You can restore them for 30 days, then they\'re deleted for good; or delete one forever now to free its space at once.',
@@ -49,6 +51,8 @@ export default /** @satisfies {import('../messages').Messages['home']} */ ({
     nextPage: 'Next',
   },
   cardActions: {
+    star: title => `Star “${title}”`,
+    unstar: title => `Unstar “${title}”`,
     copyLink: 'Copy link',
     rename: 'Rename',
     more: title => `More actions for “${title}”`,
@@ -70,7 +74,7 @@ export default /** @satisfies {import('../messages').Messages['home']} */ ({
     selected: ({ label, value }) => `${label}: ${value}`,
     resetAll: 'Reset filters',
     sort: 'Sort',
-    sorts: { updated: 'Recent', title: 'Title', comments: 'Most comments' },
+    sorts: { starred: 'Recently starred', updated: 'Recent', title: 'Title', comments: 'Most comments' },
     withCount: ({ label, count }) => `${label} (${count})`,
     clear: label => `Clear filter: ${label}`,
     viewLabel: 'View mode',
@@ -104,6 +108,7 @@ export default /** @satisfies {import('../messages').Messages['home']} */ ({
     inviteMembers: 'Invite members',
     filters: {
       all: { title: 'No artifacts yet', text: 'Connect your agent under “Connect agents”, then have it publish design docs, reports or dashboards here.' },
+      starred: { title: 'No starred pages yet', text: 'Click the star on any card, list row, or viewer bar to keep important pages one click away.' },
       mine: { title: 'You haven\'t published an artifact yet', text: 'Connect your agent and have it publish pages here.' },
       shared: { title: 'Nothing has been shared with you yet', text: 'Artifacts show up here once their authors add you in the share settings.' },
       removed: { title: 'Nothing to restore', text: 'Artifacts you delete stay here for 30 days.' },

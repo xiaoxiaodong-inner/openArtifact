@@ -316,7 +316,7 @@ class SearchPalette {
 
   async #fetch(palette, searchText, cacheRecent) {
     const seq = ++this.#requestSeq
-    const params = new URLSearchParams({ includeShared: 'true', limit: String(SEARCH_PALETTE_LIMIT) })
+    const params = new URLSearchParams({ includeShared: 'true', includeStarred: 'true', limit: String(SEARCH_PALETTE_LIMIT) })
     if (searchText !== '') params.set('q', searchText)
     try {
       const { artifacts } = await api(`/api/artifacts?${params.toString()}`)
@@ -334,16 +334,19 @@ class SearchPalette {
   #items(searchText = '') {
     const search = m.shell.search
     const go = path => () => { location.href = path }
-    const pages = this.#pages.map(page => ({
+    const toItem = (page, group) => ({
       id: page.artifactId,
-      label: page.title,
+      label: page.starred ? `★ ${page.title}` : page.title,
       hint: [page.author?.name, page.publishedVia, page.workspaceName].filter(Boolean).join(' · '),
-      keywords: [searchText, page.author?.name, page.publishedVia, page.workspaceName].filter(Boolean).join(' '),
-      group: search.pages,
+      keywords: [searchText, page.title, page.author?.name, page.publishedVia, page.workspaceName].filter(Boolean).join(' '),
+      group,
       run: go(new URL(page.url).pathname),
-    }))
+    })
+    const starredPages = this.#pages.filter(page => page.starred).map(page => toItem(page, search.starredPages))
+    const regularPages = this.#pages.filter(page => !page.starred).map(page => toItem(page, search.pages))
     const places = [
       { label: m.home.filters.all, path: '/' },
+      { label: m.home.filters.starred, path: '/?filter=starred' },
       { label: m.home.filters.shared, path: '/?filter=shared' },
       { label: m.home.filters.waiting_for_me, path: '/?filter=waiting_for_me' },
       { label: m.shell.myPage, path: '/@me' },
@@ -351,7 +354,7 @@ class SearchPalette {
     ].map(place => ({ id: place.path, label: place.label, group: search.goTo, run: go(place.path) }))
     // The whole list on the home page, for a search with more matches than a palette should hold.
     const listAll = searchText === '' ? [] : [{ id: 'list-all', label: search.listAll(searchText), keywords: searchText, group: search.goTo, run: go(`/?q=${encodeURIComponent(searchText)}`) }]
-    return [...pages, ...places, ...listAll]
+    return [...starredPages, ...regularPages, ...places, ...listAll]
   }
 }
 

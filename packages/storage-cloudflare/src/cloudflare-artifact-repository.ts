@@ -24,8 +24,7 @@ import { CloudflareShareCardImages } from './cloudflare-share-card-images.ts'
 
 const COVER_PATHS_SQL = COVER_IMAGE_PATHS.map(path => `'${path}'`).join(', ')
 
-const SUMMARY_SELECT = `
-  SELECT artifacts.id, artifacts.short_id, artifacts.slug, artifacts.workspace_id, artifacts.title, artifacts.author_id, artifacts.visibility,
+const SUMMARY_COLUMNS = `artifacts.id, artifacts.short_id, artifacts.slug, artifacts.workspace_id, artifacts.title, artifacts.author_id, artifacts.visibility,
          artifacts.workspace_grant_role, artifacts.public_link_expires_at, artifacts.public_link_password_hash, artifacts.anonymous_write_enabled,
          artifacts.public_link_shows_comments, artifacts.listed, COALESCE(artifacts.summary, artifact_versions.excerpt) AS summary, artifacts.share_text,
          artifacts.current_version, artifacts.updated_at, artifact_versions.published_via,
@@ -34,10 +33,20 @@ const SUMMARY_SELECT = `
          (SELECT artifact_files.path FROM artifact_files
           WHERE artifact_files.artifact_id = artifacts.id AND artifact_files.upload_id = artifacts.current_upload_id
             AND artifact_files.path IN (${COVER_PATHS_SQL})
-          LIMIT 1) AS cover_path
-  FROM artifacts
+          LIMIT 1) AS cover_path`
+
+const SUMMARY_FROM = `FROM artifacts
   JOIN workspaces ON workspaces.id = artifacts.workspace_id AND workspaces.deleted_at IS NULL
   JOIN artifact_versions ON artifact_versions.artifact_id = artifacts.id AND artifact_versions.version = artifacts.current_version`
+
+const SUMMARY_SELECT = `
+  SELECT ${SUMMARY_COLUMNS}
+  ${SUMMARY_FROM}`
+
+const STARRED_SUMMARY_SELECT = `
+  SELECT ${SUMMARY_COLUMNS}, artifact_stars.starred_at
+  ${SUMMARY_FROM}
+  JOIN artifact_stars ON artifact_stars.artifact_id = artifacts.id`
 
 interface SummaryRow {
   id: string
@@ -64,6 +73,10 @@ interface SummaryRow {
   removed_by: string | null
   removed_as_admin: number | null
   cover_path: string | null
+}
+
+interface StarredSummaryRow extends SummaryRow {
+  starred_at: number
 }
 
 // Removed long enough ago, or in a workspace deleted long enough ago; binds the cutoff twice.
@@ -368,6 +381,46 @@ export class CloudflareArtifactRepository implements ArtifactRepository {
       .bind(userId, pattern, pattern, pattern, pattern, pattern, capped)
       .all<SummaryRow>()
     return summaryRows.map(CloudflareArtifactRepository.#summaryOf)
+  }
+
+  async listStarredBy(userId: string): Promise<{ summary: ArtifactSummary; starredAt: number }[]> {
+    const { results } = await this.#db
+      .prepare(
+        `${STARRED_SUMMARY_SELECT}
+         WHERE artifact_stars.user_id = ? AND artifacts.removed_at IS NULL
+         ORDER BY artifact_stars.starred_at DESC, artifact_stars.rowid DESC`,
+      )
+      .bind(userId)
+      .all<StarredSummaryRow>()
+    return results.map(row => ({ summary: CloudflareArtifactRepository.#summaryOf(row), starredAt: row.starred_at }))
+  }
+
+  async searchStarredBy(userId: string, search: string, limit: number): Promise<{ summary: ArtifactSummary; starredAt: number }[]> {
+    const capped = Math.max(1, Math.min(200, Math.floor(limit)))
+    const searchText = search.trim()
+    if (searchText === '') {
+      const { results } = await this.#db
+        .prepare(
+          `${STARRED_SUMMARY_SELECT}
+           WHERE artifact_stars.user_id = ? AND artifacts.removed_at IS NULL
+           ORDER BY artifact_stars.starred_at DESC, artifact_stars.rowid DESC LIMIT ?`,
+        )
+        .bind(userId, capped)
+        .all<StarredSummaryRow>()
+      return results.map(row => ({ summary: CloudflareArtifactRepository.#summaryOf(row), starredAt: row.starred_at }))
+    }
+    const pattern = CloudflareArtifactRepository.#likePattern(searchText)
+    const { results } = await this.#db
+      .prepare(
+        `${STARRED_SUMMARY_SELECT}
+         LEFT JOIN "user" AS author_user ON author_user.id = artifacts.author_id
+         WHERE artifact_stars.user_id = ? AND artifacts.removed_at IS NULL
+           AND (lower(artifacts.title) LIKE ? ESCAPE '\\' OR lower(artifacts.slug) LIKE ? ESCAPE '\\' OR lower(COALESCE(artifacts.summary, artifact_versions.excerpt, '')) LIKE ? ESCAPE '\\' OR lower(COALESCE(artifact_versions.published_via, '')) LIKE ? ESCAPE '\\' OR lower(COALESCE(author_user.name, '')) LIKE ? ESCAPE '\\')
+         ORDER BY artifact_stars.starred_at DESC, artifact_stars.rowid DESC LIMIT ?`,
+      )
+      .bind(userId, pattern, pattern, pattern, pattern, pattern, capped)
+      .all<StarredSummaryRow>()
+    return results.map(row => ({ summary: CloudflareArtifactRepository.#summaryOf(row), starredAt: row.starred_at }))
   }
 
   async fileBytesByArtifact(workspaceId: string): Promise<Map<string, number>> {
