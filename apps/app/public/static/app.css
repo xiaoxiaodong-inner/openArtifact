@@ -117,8 +117,8 @@ iframe.artifact-cover__preview { position: absolute; inset: 0 auto auto 0; width
 .artifact-card__action-star[aria-pressed="true"]:hover { border-color: #b45309; background: #fde68a; }
 [data-theme="dark"] .artifact-card__action-star[aria-pressed="true"],
 [data-theme="dark"] .artifact-list__star-btn[aria-pressed="true"] { color: #fbbf24; }
-[data-theme="dark"] .artifact-card__action-star[aria-pressed="true"] { border-color: rgb(251 191 36 / .55); background: rgb(251 191 36 / .18); }
-[data-theme="dark"] .artifact-card__action-star[aria-pressed="true"]:hover { border-color: #fbbf24; background: rgb(251 191 36 / .28); }
+[data-theme="dark"] .artifact-card__action-star[aria-pressed="true"] { border-color: #d97706; background: #2b2313; }
+[data-theme="dark"] .artifact-card__action-star[aria-pressed="true"]:hover { border-color: #fbbf24; background: #3a2e16; }
 :is(.artifact-card__action-star, .artifact-list__star-btn)[aria-pressed="true"] .ui-icon { fill: currentColor; }
 /* Keep the star anchored in the top-right corner so a starred card never shows an awkward gap at rest. */
 .artifact-card__action-star { order: 3; }
