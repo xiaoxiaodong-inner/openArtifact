@@ -98,22 +98,75 @@ async function undoUnstar(artifactId) {
   }
 }
 
+function decrementLoadMoreOffset() {
+  const link = document.querySelector('[data-load-more]')
+  if (!link) return
+  const url = new URL(link.href, location.origin)
+  const from = Number(url.searchParams.get('from') ?? '0')
+  if (!Number.isSafeInteger(from) || from <= 0) return
+  const nextFrom = from - 1
+  if (nextFrom > 0) url.searchParams.set('from', String(nextFrom))
+  else url.searchParams.delete('from')
+  link.setAttribute('href', `${url.pathname}${url.search}`)
+}
+
+function updateSearchResultCount(delta) {
+  const resultLine = document.querySelector('.home-result-line')
+  if (!resultLine) return
+  const search = new URL(location.href).searchParams.get('q')?.trim() ?? ''
+  if (search === '') return
+  const current = Number(resultLine.dataset.resultCount ?? '0')
+  const nextCount = Math.max(0, (Number.isFinite(current) ? current : 0) + delta)
+  resultLine.dataset.resultCount = String(nextCount)
+  resultLine.textContent = m.home.searchResultCount({ search, count: nextCount })
+}
+
 function renderEmptyStarredState() {
   const grid = document.querySelector('[data-artifact-grid]')
   if (!grid) return
   const container = grid.closest('.xxd-table-wrap') ?? grid
-  const { title, text } = m.home.empty.filters.starred
+  const currentUrl = new URL(location.href)
+  const params = currentUrl.searchParams
+  const searchText = params.get('q')?.trim() ?? ''
+  const isNarrowed = Boolean(params.get('author') || params.has('agent') || params.get('visibility'))
+  let iconName = 'Star'
+  let title = m.home.empty.filters.starred.title
+  let text = m.home.empty.filters.starred.text
+  let actionLabel = m.home.empty.viewAll
+  let actionHref = '/'
+  if (searchText !== '') {
+    iconName = 'SearchX'
+    title = m.home.empty.searchTitle(searchText)
+    text = m.home.empty.searchText
+    actionLabel = m.home.empty.clearSearch
+    const clearUrl = new URL(currentUrl.href)
+    clearUrl.searchParams.delete('q')
+    clearUrl.searchParams.delete('from')
+    actionHref = `${clearUrl.pathname}${clearUrl.search}`
+  } else if (isNarrowed) {
+    iconName = 'SearchX'
+    title = m.home.empty.narrowedTitle
+    text = ''
+    actionLabel = m.home.empty.viewAll
+    const clearUrl = new URL(currentUrl.href)
+    clearUrl.searchParams.delete('author')
+    clearUrl.searchParams.delete('agent')
+    clearUrl.searchParams.delete('visibility')
+    clearUrl.searchParams.delete('from')
+    actionHref = `${clearUrl.pathname}${clearUrl.search}`
+  }
   const empty = element(
     'section',
     { className: 'xxd-empty' },
-    icon('Star', 24),
+    icon(iconName, 24),
     element('h2', { className: 'xxd-empty__title' }, title),
-    element('p', { className: 'xxd-empty__text' }, text),
-    element('div', { className: 'xxd-empty__actions xxd-cluster' }, element('a', { className: 'xxd-btn', href: '/' }, m.home.empty.viewAll)),
+    text ? element('p', { className: 'xxd-empty__text' }, text) : null,
+    element('div', { className: 'xxd-empty__actions xxd-cluster' }, element('a', { className: 'xxd-btn', href: actionHref }, actionLabel)),
   )
   container.replaceWith(empty)
   document.querySelector('.home-more')?.remove()
   document.querySelector('.home-header .home-count')?.remove()
+  if (searchText === '' && !isNarrowed) document.querySelector('.home-toolbar')?.remove()
 }
 
 async function toggleStarFromHome(starButton) {
@@ -131,13 +184,19 @@ async function toggleStarFromHome(starButton) {
     if (document.querySelector('[data-starred-count][aria-current="page"]') !== null && !nextStarred) {
       const card = starButton.closest('[data-artifact-card]')
       card?.remove()
+      decrementLoadMoreOffset()
       const countEl = document.querySelector('.home-header .home-count')
       if (countEl) {
         const nextCount = Math.max(0, Number(countEl.textContent) - 1)
         countEl.textContent = String(nextCount)
       }
+      updateSearchResultCount(-1)
       const grid = document.querySelector('[data-artifact-grid]')
-      if (grid && grid.children.length === 0 && !document.querySelector('[data-load-more]')) renderEmptyStarredState()
+      const moreLink = document.querySelector('[data-load-more]')
+      if (grid && grid.children.length === 0) {
+        if (moreLink) moreLink.click()
+        else renderEmptyStarredState()
+      }
       Xxd.toast(m.client.home.unstarred(title), {
         tone: 'success',
         action: { label: m.client.home.undo, onClick: () => undoUnstar(artifactId) },
@@ -248,6 +307,7 @@ async function removeFromHome(removeButton) {
     const card = document.querySelector(`[data-artifact-card="${CSS.escape(artifactId)}"]`)
     if (card?.hasAttribute('data-starred')) adjustStarredCount(-1)
     card?.remove()
+    decrementLoadMoreOffset()
     adjustRemovedCount(1)
     const countEl = document.querySelector('.home-header .home-count')
     if (countEl) {
@@ -530,7 +590,8 @@ class MoreCards {
       const response = await fetch(link.href, { credentials: 'same-origin' })
       if (!response.ok) throw new Error(`home page answered ${response.status}`)
       const nextPage = new DOMParser().parseFromString(await response.text(), 'text/html')
-      const cards = [...nextPage.querySelectorAll('[data-artifact-grid] > *')]
+      const existingIds = new Set([...this.#grid.querySelectorAll('[data-artifact-card]')].map(card => card.dataset.artifactCard))
+      const cards = [...nextPage.querySelectorAll('[data-artifact-grid] > *')].filter(card => !card.dataset?.artifactCard || !existingIds.has(card.dataset.artifactCard))
       this.#grid.append(...cards)
       renderServerTimes(this.#grid)
       this.#previewPool?.observe(this.#grid)

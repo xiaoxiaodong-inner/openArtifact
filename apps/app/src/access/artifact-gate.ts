@@ -147,25 +147,30 @@ export class ArtifactGate {
   ): Promise<{ items: OpenedArtifact[]; total: number; hasMore: boolean; starredAtByArtifact: Map<string, number> }> {
     const workspaceId = identity.membership.workspace.workspaceId
     const isAdmin = identity.membership.role === 'admin'
+    const wantsShared = Boolean(query.includeShared && !query.removed)
     const wantsStarred = Boolean(query.includeStarred && !query.removed)
+    const mergesCrossWorkspace = wantsShared || wantsStarred
+    const sharedFilter = {
+      search: query.search,
+      authorId: query.authorId ?? null,
+      agent: query.agent ?? null,
+      visibility: query.visibility ?? null,
+    }
     const [workspacePage, sharedSummaries, starredRows, grantsOfUser] = await Promise.all([
       this.#repositories.artifacts.searchWorkspace(workspaceId, {
-        search: query.search,
-        authorId: query.authorId ?? null,
-        agent: query.agent ?? null,
-        visibility: query.visibility ?? null,
+        ...sharedFilter,
         removed: query.removed ?? false,
         sort: query.sort ?? 'updated',
         visibleToUserId: query.removed ? null : identity.userId,
         restorableBy: query.removed ? { userId: identity.userId, isAdmin, purgeCutoff: ArtifactRemoval.purgeCutoff(this.#now) } : null,
-        limit: query.limit,
-        offset: query.offset,
+        limit: mergesCrossWorkspace ? query.offset + query.limit : query.limit,
+        offset: mergesCrossWorkspace ? 0 : query.offset,
       }),
-      query.includeShared && !query.removed
-        ? this.#repositories.artifacts.searchGrantedTo(identity.userId, query.search, query.limit)
+      wantsShared
+        ? this.#repositories.artifacts.searchGrantedTo(identity.userId, sharedFilter)
         : Promise.resolve([]),
       wantsStarred
-        ? this.#repositories.artifacts.searchStarredBy(identity.userId, query.search, query.limit)
+        ? this.#repositories.artifacts.searchStarredBy(identity.userId, sharedFilter)
         : Promise.resolve([]),
       this.#repositories.artifactAccess.listGrantsOfUser(identity.userId),
     ])
@@ -175,40 +180,55 @@ export class ArtifactGate {
       await Promise.all(workspacePage.items.map(summary => this.#opened(summary, identity, grantRoleByArtifact.get(summary.artifactId) ?? null, false)))
     ).filter(opened => opened.permissions[permissionCheck])
     const starredAtByArtifact = new Map<string, number>()
-    const openedStarred = wantsStarred
-      ? (
-          await Promise.all(
+    if (!mergesCrossWorkspace) {
+      return { items: openedWorkspace, total: workspacePage.total, hasMore: query.offset + workspacePage.items.length < workspacePage.total, starredAtByArtifact }
+    }
+    const [openedShared, openedStarred] = await Promise.all([
+      wantsShared
+        ? Promise.all(sharedSummaries.map(summary => this.#opened(summary, identity, grantRoleByArtifact.get(summary.artifactId) ?? null, false))).then(list =>
+            list.filter(opened => opened.permissions.canView),
+          )
+        : Promise.resolve([]),
+      wantsStarred
+        ? Promise.all(
             starredRows.map(async row => ({
               opened: await this.#opened(row.summary, identity, grantRoleByArtifact.get(row.summary.artifactId) ?? null, false),
               starredAt: row.starredAt,
             })),
-          )
-        ).filter(({ opened }) => ArtifactGate.canStar(opened, identity))
-      : []
+          ).then(list => list.filter(({ opened }) => ArtifactGate.canStar(opened, identity)))
+        : Promise.resolve([]),
+    ])
     for (const { opened, starredAt } of openedStarred) starredAtByArtifact.set(opened.summary.artifactId, starredAt)
-    if (!query.includeShared && !wantsStarred) {
-      return { items: openedWorkspace, total: workspacePage.total, hasMore: query.offset + workspacePage.items.length < workspacePage.total, starredAtByArtifact }
+    const extraCrossWorkspaceIds = new Set<string>()
+    for (const item of openedShared) {
+      if (item.summary.workspaceId !== workspaceId) extraCrossWorkspaceIds.add(item.summary.artifactId)
     }
-    const seen = new Set(openedWorkspace.map(item => item.summary.artifactId))
-    const extraSharedSummaries = query.includeShared
-      ? sharedSummaries.filter(summary => summary.workspaceId !== workspaceId && !seen.has(summary.artifactId))
-      : []
-    const openedShared = (
-      await Promise.all(extraSharedSummaries.map(summary => this.#opened(summary, identity, grantRoleByArtifact.get(summary.artifactId) ?? null, false)))
-    ).filter(opened => opened.permissions.canView)
-    for (const item of openedShared) seen.add(item.summary.artifactId)
-    const extraStarredOutsideWorkspace = openedStarred.filter(({ opened }) => opened.summary.workspaceId !== workspaceId && !seen.has(opened.summary.artifactId))
+    for (const { opened } of openedStarred) {
+      if (opened.summary.workspaceId !== workspaceId) extraCrossWorkspaceIds.add(opened.summary.artifactId)
+    }
     const compare =
       query.sort === 'title'
         ? (left: OpenedArtifact, right: OpenedArtifact) => left.summary.title.localeCompare(right.summary.title) || right.summary.updatedAt - left.summary.updatedAt
         : (left: OpenedArtifact, right: OpenedArtifact) => right.summary.updatedAt - left.summary.updatedAt
-    const unstarred = [...openedWorkspace, ...openedShared].filter(item => !starredAtByArtifact.has(item.summary.artifactId)).sort(compare)
-    const starredOrdered = openedStarred.map(({ opened }) => opened)
-    const combined = wantsStarred
-      ? [...starredOrdered, ...unstarred].slice(0, query.limit)
-      : [...openedWorkspace, ...openedShared].sort(compare).slice(0, query.limit)
-    const total = workspacePage.total + openedShared.length + extraStarredOutsideWorkspace.length
-    return { items: combined, total, hasMore: query.offset + combined.length < total, starredAtByArtifact }
+    const dedupe = (items: OpenedArtifact[]) => {
+      const seen = new Set<string>()
+      const unique: OpenedArtifact[] = []
+      for (const item of items) {
+        if (seen.has(item.summary.artifactId)) continue
+        seen.add(item.summary.artifactId)
+        unique.push(item)
+      }
+      return unique
+    }
+    const merged = wantsStarred
+      ? [
+          ...openedStarred.map(({ opened }) => opened),
+          ...dedupe([...openedWorkspace, ...openedShared].filter(item => !starredAtByArtifact.has(item.summary.artifactId))).sort(compare),
+        ]
+      : dedupe([...openedWorkspace, ...openedShared]).sort(compare)
+    const paged = merged.slice(query.offset, query.offset + query.limit)
+    const total = workspacePage.total + extraCrossWorkspaceIds.size
+    return { items: paged, total, hasMore: query.offset + paged.length < total, starredAtByArtifact }
   }
 
   /** The artifacts granted to the identity one by one that it may view, from every workspace. */

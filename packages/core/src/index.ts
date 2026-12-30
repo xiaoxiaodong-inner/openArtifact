@@ -12,6 +12,7 @@ export { ArtifactAccess } from './artifact-access.ts'
 export type { ArtifactPermission, ArtifactPermissions, ArtifactViewer, ShareReadiness } from './artifact-access.ts'
 export { COVER_IMAGE_PATHS } from './artifact-repository.ts'
 export type {
+  ArtifactCrossWorkspaceSearch,
   ArtifactFile,
   ArtifactFileSource,
   ArtifactRepository,

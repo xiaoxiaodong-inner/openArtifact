@@ -434,7 +434,7 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
   static #resultLine(m: Messages, shownCount: number, query: HomeQuery): SafeHtml {
     const searchText = query.search.trim()
     const line = searchText === '' ? m.home.resultCount(shownCount) : m.home.searchResultCount({ search: searchText, count: shownCount })
-    return html`<p class="xxd-text home-result-line" data-variant="secondary" role="status">${line}</p>`
+    return html`<p class="xxd-text home-result-line" data-variant="secondary" data-result-count="${String(shownCount)}" role="status">${line}</p>`
   }
 
   // Removed artifacts have no page to open; the workbench offers search, pagination, per-item size, and batch restore/purge.

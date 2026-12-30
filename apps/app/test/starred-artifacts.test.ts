@@ -294,4 +294,240 @@ describe('access control matrix and deletion lifecycle (INV-04)', () => {
     expect(outsiderPut.status).toBe(404)
     expect(outsiderDelete.status).toBe(404)
   })
+
+  it('hides starred pages when a member is removed from a workspace or a workspace is deleted and restores on recovery (INV-04, INV-05)', async () => {
+    const ownerCookie = await app.signInAlone('ws-owner-star@example.com')
+    const memberCookie = await app.signInAlone('ws-member-star@example.com')
+    const memberMe = await app.json<{ user: { userId: string } }>('/api/me', { cookie: memberCookie })
+    const createdWs = await app.json<{ workspace: { workspaceId: string } }>('/api/workspaces', {
+      method: 'POST',
+      cookie: ownerCookie,
+      body: { name: 'Ephemeral Starred Team' },
+    })
+    expect(createdWs.status).toBe(201)
+    const wsId = createdWs.body.workspace.workspaceId
+    const ownerInWs = `${ownerCookie}; oa_workspace=${wsId}`
+    const memberInWs = `${memberCookie}; oa_workspace=${wsId}`
+    const invite = await app.json<{ invite: { url: string } }>('/api/workspace/invites/link', {
+      method: 'POST',
+      cookie: ownerInWs,
+      body: {},
+    })
+    expect(invite.status).toBe(201)
+    expect((await app.request(new URL(invite.body.invite.url).pathname, { cookie: memberCookie })).status).toBe(302)
+
+    const ownerWsToken = await app.createToken(ownerInWs, 'full')
+    const teamDoc = await app.publish({ token: ownerWsToken }, 'Team Workspace Core Doc', '<h1>Core</h1>', 'workspace')
+
+    // Concurrent PUT /star is idempotent and stores one row.
+    const concurrent = await Promise.all(
+      Array.from({ length: 5 }, () => app.json<{ starredAt: number }>(`/api/artifacts/${teamDoc.artifactId}/star`, { method: 'PUT', cookie: memberInWs })),
+    )
+    expect(concurrent.every(r => r.status === 200)).toBe(true)
+    expect(new Set(concurrent.map(r => r.body.starredAt)).size).toBe(1)
+    expect((await app.request(`/api/artifacts/${teamDoc.artifactId}/star`, { method: 'PUT', cookie: ownerInWs })).status).toBe(200)
+
+    // Removing member from workspace hides workspace-visible starred doc immediately.
+    expect((await app.request(`/api/workspace/members/${memberMe.body.user.userId}`, { method: 'DELETE', cookie: ownerInWs })).status).toBe(204)
+    expect(await pageText('/?filter=starred', memberCookie)).not.toContain('Team Workspace Core Doc')
+    const memberPalette = await app.json<{ artifacts: { artifactId: string }[] }>(
+      '/api/artifacts?includeShared=true&includeStarred=true&q=Team%20Workspace&limit=25',
+      { cookie: memberCookie },
+    )
+    expect(memberPalette.body.artifacts.map(a => a.artifactId)).not.toContain(teamDoc.artifactId)
+
+    // Soft-deleting the workspace hides owner's starred doc; restoring brings it back.
+    const deleteWs = await app.request('/api/workspace', { method: 'DELETE', cookie: ownerInWs })
+    expect([200, 204]).toContain(deleteWs.status)
+    expect(await pageText('/?filter=starred', ownerCookie)).not.toContain('Team Workspace Core Doc')
+    expect((await app.request(`/api/workspaces/${wsId}/restore`, { method: 'POST', cookie: ownerCookie })).status).toBe(200)
+    expect(await pageText('/?filter=starred', ownerCookie)).toContain('Team Workspace Core Doc')
+  })
+})
+
+describe('search API pagination, filtering, revoked-star slot isolation and state-sequence property (INV-02, INV-03, INV-04, INV-05)', () => {
+  it('applies offset, limit, author, agent and visibility consistently across starred and workspace results', async () => {
+    const userCookie = await app.signInAlone('filter-api-stars@example.com')
+    const otherCookie = await app.signInAlone('filter-api-other@example.com')
+    const userToken = await app.createToken(userCookie, 'full')
+    const otherToken = await app.createToken(otherCookie, 'full')
+    const userMe = await app.json<{ user: { userId: string } }>('/api/me', { cookie: userCookie })
+    const userId = userMe.body.user.userId
+
+    const a1 = await app.publish({ token: userToken, agentClient: 'OnlyAgent' }, 'Filter Star 1', '<h1>1</h1>', 'workspace')
+    const a2 = await app.publish({ token: userToken, agentClient: 'OtherAgent' }, 'Filter Star 2', '<h1>2</h1>', 'private')
+    const a3 = await app.publish({ token: userToken, agentClient: 'OtherAgent' }, 'Filter Star 3', '<h1>3</h1>', 'workspace')
+    const a4 = await app.publish({ token: otherToken, agentClient: 'CrossAgent' }, 'Filter Star 4', '<h1>4</h1>', 'specified')
+    expect((await app.grant(otherCookie, a4.artifactId, 'filter-api-stars@example.com', 'viewer')).status).toBe(200)
+
+    // Star in order a4 (oldest) -> a3 -> a2 -> a1 (newest) so expected starred order is [a1, a2, a3, a4].
+    const orderOldestFirst = [a4.artifactId, a3.artifactId, a2.artifactId, a1.artifactId]
+    for (let i = 0; i < orderOldestFirst.length; i++) {
+      const id = orderOldestFirst[i]!
+      expect((await app.request(`/api/artifacts/${id}/star`, { method: 'PUT', cookie: userCookie })).status).toBe(200)
+      await env.DB.prepare('UPDATE artifact_stars SET starred_at = ? WHERE user_id = ? AND artifact_id = ?')
+        .bind(1_760_000_000_000 + i * 1000, userId, id)
+        .run()
+    }
+
+    // Exact offset + limit pagination across merged starred + cross-workspace results.
+    const page0 = await app.json<{ artifacts: { artifactId: string; starred?: boolean }[]; total: number; hasMore: boolean }>(
+      '/api/artifacts?includeShared=true&includeStarred=true&limit=2&offset=0',
+      { cookie: userCookie },
+    )
+    const page1 = await app.json<{ artifacts: { artifactId: string; starred?: boolean }[]; total: number; hasMore: boolean }>(
+      '/api/artifacts?includeShared=true&includeStarred=true&limit=2&offset=2',
+      { cookie: userCookie },
+    )
+    expect(page0.status).toBe(200)
+    expect(page1.status).toBe(200)
+    expect(page0.body.artifacts.map(a => a.artifactId)).toEqual([a1.artifactId, a2.artifactId])
+    expect(page0.body.total).toBe(4)
+    expect(page0.body.hasMore).toBe(true)
+    expect(page1.body.artifacts.map(a => a.artifactId)).toEqual([a3.artifactId, a4.artifactId])
+    expect(page1.body.total).toBe(4)
+    expect(page1.body.hasMore).toBe(false)
+
+    // Agent filter applies to starred results too and matches total exactly.
+    const byOnlyAgent = await app.json<{ artifacts: { artifactId: string }[]; total: number; hasMore: boolean }>(
+      '/api/artifacts?includeShared=true&includeStarred=true&agent=OnlyAgent&limit=10',
+      { cookie: userCookie },
+    )
+    expect(byOnlyAgent.body.artifacts.map(a => a.artifactId)).toEqual([a1.artifactId])
+    expect(byOnlyAgent.body.total).toBe(1)
+    expect(byOnlyAgent.body.hasMore).toBe(false)
+
+    // Author filter excludes cross-workspace other-author starred item.
+    const byAuthor = await app.json<{ artifacts: { artifactId: string }[]; total: number }>(
+      `/api/artifacts?includeShared=true&includeStarred=true&author=${encodeURIComponent(userId)}&limit=10`,
+      { cookie: userCookie },
+    )
+    expect(byAuthor.body.artifacts.map(a => a.artifactId)).toEqual([a1.artifactId, a2.artifactId, a3.artifactId])
+    expect(byAuthor.body.total).toBe(3)
+
+    // Visibility filter applies to starred results too.
+    const byPrivate = await app.json<{ artifacts: { artifactId: string }[]; total: number }>(
+      '/api/artifacts?includeShared=true&includeStarred=true&visibility=private&limit=10',
+      { cookie: userCookie },
+    )
+    expect(byPrivate.body.artifacts.map(a => a.artifactId)).toEqual([a2.artifactId])
+    expect(byPrivate.body.total).toBe(1)
+  })
+
+  it('never lets revoked stars steal ⌘K limit=25 slots or misclassify remaining valid stars as unstarred', async () => {
+    const readerCookie = await app.signInAlone('slot-reader@example.com')
+    const granterCookie = await app.signInAlone('slot-granter@example.com')
+    const readerToken = await app.createToken(readerCookie, 'full')
+    const granterToken = await app.createToken(granterCookie, 'full')
+    const readerMe = await app.json<{ user: { userId: string } }>('/api/me', { cookie: readerCookie })
+    const readerId = readerMe.body.user.userId
+
+    const validIds: string[] = []
+    for (let i = 1; i <= 25; i++) {
+      const doc = await app.publish({ token: readerToken }, `Valid Star ${String(i).padStart(2, '0')}`)
+      validIds.push(doc.artifactId)
+      expect((await app.request(`/api/artifacts/${doc.artifactId}/star`, { method: 'PUT', cookie: readerCookie })).status).toBe(200)
+      await env.DB.prepare('UPDATE artifact_stars SET starred_at = ? WHERE user_id = ? AND artifact_id = ?')
+        .bind(1_770_000_000_000 + i * 1000, readerId, doc.artifactId)
+        .run()
+    }
+
+    // Star 2 more shared docs with NEWER timestamps, then revoke both grants.
+    const revoked1 = await app.publish({ token: granterToken }, 'Soon Revoked 1', '<h1>r1</h1>', 'specified')
+    const revoked2 = await app.publish({ token: granterToken }, 'Soon Revoked 2', '<h1>r2</h1>', 'specified')
+    for (const [idx, doc] of [revoked1, revoked2].entries()) {
+      expect((await app.grant(granterCookie, doc.artifactId, 'slot-reader@example.com', 'viewer')).status).toBe(200)
+      expect((await app.request(`/api/artifacts/${doc.artifactId}/star`, { method: 'PUT', cookie: readerCookie })).status).toBe(200)
+      await env.DB.prepare('UPDATE artifact_stars SET starred_at = ? WHERE user_id = ? AND artifact_id = ?')
+        .bind(1_770_000_100_000 + idx * 1000, readerId, doc.artifactId)
+        .run()
+      expect((await app.request(`/api/artifacts/${doc.artifactId}/sharing`, { method: 'PUT', cookie: granterCookie, body: { grants: [] } })).status).toBe(200)
+    }
+
+    const palette = await app.json<{ artifacts: { artifactId: string; starred?: boolean }[]; total: number }>(
+      '/api/artifacts?includeShared=true&includeStarred=true&limit=25',
+      { cookie: readerCookie },
+    )
+    expect(palette.status).toBe(200)
+    expect(palette.body.artifacts).toHaveLength(25)
+    expect(palette.body.artifacts.every(item => item.starred === true)).toBe(true)
+    expect(palette.body.artifacts.map(item => item.artifactId)).toEqual([...validIds].reverse())
+    expect(palette.body.total).toBe(25)
+  })
+
+  it('maintains exact starred-set invariant across a deterministic 30-step sequence of star, unstar, grant, revoke, delete and restore (property check)', async () => {
+    const actorCookie = await app.signInAlone('prop-actor@example.com')
+    const peerCookie = await app.signInAlone('prop-peer@example.com')
+    const actorToken = await app.createToken(actorCookie, 'full')
+    const peerToken = await app.createToken(peerCookie, 'full')
+    const actorMe = await app.json<{ user: { userId: string } }>('/api/me', { cookie: actorCookie })
+    const actorId = actorMe.body.user.userId
+
+    const docs = [
+      { ...(await app.publish({ token: actorToken }, 'Prop Own A')), owned: true, granted: true, deleted: false, starredAt: null as number | null },
+      { ...(await app.publish({ token: actorToken }, 'Prop Own B')), owned: true, granted: true, deleted: false, starredAt: null as number | null },
+      { ...(await app.publish({ token: peerToken }, 'Prop Peer C', '<h1>c</h1>', 'specified')), owned: false, granted: false, deleted: false, starredAt: null as number | null },
+      { ...(await app.publish({ token: peerToken }, 'Prop Peer D', '<h1>d</h1>', 'specified')), owned: false, granted: false, deleted: false, starredAt: null as number | null },
+    ]
+    // Deterministic PRNG (LCG) so any shrunk failure is 100% reproducible.
+    let seed = 424242
+    const nextInt = (max: number) => {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      return seed % max
+    }
+    let clock = 1_780_000_000_000
+
+    for (let step = 0; step < 30; step++) {
+      const doc = docs[nextInt(docs.length)]!
+      const op = nextInt(5)
+      if (op === 0) {
+        // star
+        const res = await app.request(`/api/artifacts/${doc.artifactId}/star`, { method: 'PUT', cookie: actorCookie })
+        const canAccess = !doc.deleted && (doc.owned || doc.granted)
+        expect(res.status).toBe(canAccess ? 200 : 404)
+        if (canAccess && doc.starredAt === null) {
+          clock += 1000
+          doc.starredAt = clock
+          await env.DB.prepare('UPDATE artifact_stars SET starred_at = ? WHERE user_id = ? AND artifact_id = ?')
+            .bind(clock, actorId, doc.artifactId)
+            .run()
+        }
+      } else if (op === 1) {
+        // unstar
+        const res = await app.request(`/api/artifacts/${doc.artifactId}/star`, { method: 'DELETE', cookie: actorCookie })
+        const canAccess = !doc.deleted && (doc.owned || doc.granted)
+        expect(res.status).toBe(doc.starredAt !== null || canAccess ? 200 : 404)
+        doc.starredAt = null
+      } else if (op === 2 && !doc.owned && !doc.deleted) {
+        // toggle grant
+        if (doc.granted) {
+          expect((await app.request(`/api/artifacts/${doc.artifactId}/sharing`, { method: 'PUT', cookie: peerCookie, body: { grants: [] } })).status).toBe(200)
+          doc.granted = false
+        } else {
+          expect((await app.grant(peerCookie, doc.artifactId, 'prop-actor@example.com', 'viewer')).status).toBe(200)
+          doc.granted = true
+        }
+      } else if (op === 3 && doc.owned) {
+        // toggle soft-delete / restore
+        if (doc.deleted) {
+          expect((await app.request(`/api/artifacts/${doc.artifactId}/restore`, { method: 'POST', cookie: actorCookie })).status).toBe(200)
+          doc.deleted = false
+        } else {
+          expect((await app.request(`/api/artifacts/${doc.artifactId}`, { method: 'DELETE', cookie: actorCookie })).status).toBe(200)
+          doc.deleted = true
+        }
+      } else if (op === 4 && doc.owned && !doc.deleted) {
+        expect((await app.request(`/api/artifacts/${doc.artifactId}`, { method: 'PATCH', cookie: actorCookie, body: { title: `Renamed ${step}` } })).status).toBe(200)
+      }
+
+      const expected = docs
+        .filter(d => !d.deleted && (d.owned || d.granted) && d.starredAt !== null)
+        .sort((a, b) => (b.starredAt ?? 0) - (a.starredAt ?? 0))
+        .map(d => d.artifactId)
+
+      const markup = await pageText('/?filter=starred', actorCookie)
+      expect(cardIdsOf(markup)).toEqual(expected)
+      expect(sidebarStarredCount(markup)).toBe(expected.length > 0 ? String(expected.length) : '')
+    }
+  })
 })
