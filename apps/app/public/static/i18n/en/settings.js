@@ -18,8 +18,8 @@ export default /** @satisfies {import('../messages').Messages['settings']} */ ({
       expiry: { 90: 'In 90 days', 30: 'In 30 days', 365: 'In 1 year', never: 'Never' },
       scopeLabel: 'Access',
       scopes: {
-        publish: { label: 'Publish only', description: "Publish, update and read artifacts, and handle comments and shared data. It can't change who sees them." },
-        full: { label: 'Full access', description: 'Everything you can do on the web, including sharing settings such as public links.' },
+        publish: { label: 'Pages & collaboration', description: "Publish, update and read artifacts, and handle comments and shared data. It can't change who sees them." },
+        full: { label: 'Full access', description: 'All your web permissions, including pages, comments, shared data and changing visibility.' },
       },
       create: 'Create token',
     },

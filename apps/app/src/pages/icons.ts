@@ -12,6 +12,7 @@ const ICON_SHAPES = {
   ChevronDown: '<path d="m6 9 6 6 6-6"/>',
   ChevronLeft: '<path d="m15 6-6 6 6 6"/>',
   ChevronRight: '<path d="m9 6 6 6-6 6"/>',
+  Funnel: '<path d="M3 5h18l-7 8v5l-4 2v-7Z"/>',
   Clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>',
   Columns2: '<rect x="3.5" y="4" width="17" height="16"/><path d="M12 4v16"/>',
   Copy: '<rect x="8" y="8" width="12" height="12"/><path d="M16 4H4v12"/>',

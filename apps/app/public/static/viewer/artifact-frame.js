@@ -158,6 +158,18 @@ export class ArtifactFrame extends EventTarget {
     return this.#arriving !== null
   }
 
+  /** Keep the same text block visible after a drawer or version notice changes frame geometry. */
+  get readingPlace() {
+    return this.#current.place
+  }
+
+  async restoreReadingPlace(place) {
+    if (!place) return
+    const current = this.#current
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    if (current === this.#current && !this.isReplacing) await this.#restorePlace(place)
+  }
+
   setTitle(title) {
     this.#current.iframe.title = title
   }

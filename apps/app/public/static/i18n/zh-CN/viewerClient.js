@@ -35,7 +35,7 @@ export default {
     loadFailed: reason => `评论没有加载出来：${reason}`,
     /** @param {number} number */
     sent: number => `评论 ${number} 已发送`,
-    filters: { open: '待处理', agent: '给 agent', all: '全部' },
+    filters: { open: '待处理', agent: '修改建议', all: '全部' },
     filterLabel: '筛选评论',
     noneOpen: '没有待处理的评论',
     footTouch: '长按页面上的内容写评论。',
@@ -47,12 +47,16 @@ export default {
     writeFirstTouch: '还没有评论。长按页面上的内容写第一条。',
     writeFirstPointer: '还没有评论。按 C，点页面上的内容写第一条。',
     emptyOpen: '没有待处理的评论。',
-    emptyAgent: '没有给 agent 的评论。勾上「给 agent」，agent 会按评论修改页面。',
+    emptyAgent: '还没有修改建议。写评论时勾选「标为修改建议」，稍后可选择建议并提交。',
     /** @param {{ number: number, author: string, resolved: boolean }} p */
     threadLabel: ({ number, author, resolved }) => `评论 ${number}，${author}${resolved ? '，已解决' : ''}`,
     /** @param {number} number */
     showPin: number => `在页面上显示评论 ${number}`,
-    forAgent: '给 agent',
+    forAgent: '修改建议',
+    original: '查看原位置',
+    relocate: '重新定位',
+    locateHint: '点击新位置，仅在本次查看中移动标记',
+    localPin: '已在本次查看中重新定位，原评论保持不变',
     lostSpot: '位置已失效',
     reply: '回复',
     /** @param {number} number */
@@ -97,7 +101,8 @@ export default {
     resolvedPlain: '已解决',
   },
   review: {
-    inReview: '修订中',
+    manual: '手动复制指令',
+    inReview: '已纳入批次',
     /** @param {number} version */
     viewVersion: version => `查看 v${version} 的修改`,
     /** @param {string} name */
@@ -105,7 +110,7 @@ export default {
     tooMany: '每批最多选择 20 条建议。请取消勾选多出的建议。',
     cancelMessage: '取消后 Agent 无法再提交本轮修改。评论会保持未解决，可重新选择并提交。',
     deleteWarning: '删除这条建议会取消整个修订批次。',
-    title: '交给 Agent 修订',
+    title: '批次修订 · 我来验收',
     /** @param {number} count */
     waiting: count => `${count} 条修改建议`,
     /** @param {number} count */
@@ -118,29 +123,29 @@ export default {
     ready: version => `v${version} 待验收`,
     /** @param {{artifactId: string, batchId: string}} batch */
     prompt: ({ artifactId, batchId }) => `请用 Open Artifact MCP 的 claim_review_batch 领取 artifactId=${artifactId}、batchId=${batchId}。仅处理选中的建议，使用 inspect 和 read(paths) 按需读取。在 complete_review_batch 一次提交 patch 和逐条回复，留给我验收。遇到矛盾用 needs_input，发生 409 请停止。不要单独调用 patch、update 或 reply_comment。`,
-    pick: '选择建议并提交', single: '单独提交这条建议', instructions: '补充说明（可选）',
-    queued: '等待 Agent 领取', running: 'Agent 修订中', needs_input: '需要补充说明', failed: '修订失败',
+    pick: '批次修订 · 我来验收', single: '单条修订 · 我来验收', instructions: '补充说明（可选）',
+    queued: '已提交 · 等待 Agent 领取', running: 'Agent 修订中', needs_input: '需要补充说明', failed: '修订失败',
     stale: '已有新版本，请取消后重新提交', latest: '请切回最新版本再提交。',
-    copy: '复制指令', copied: '指令已复制，请粘贴给你的 Agent', copyFailed: '批次已提交。请再次复制指令，或让 Agent 调用 list_review_batches。',
+    copy: '复制指令', copied: '指令已复制，请粘贴给你的 Agent', copyFailed: '已提交，复制失败。请重试复制，或手动选择下方指令。',
     hint: '把指令粘贴给你的 Agent 即可开始修订。',
     compare: '对比版本', accept: '全部验收', accepted: '已验收，相关评论已解决',
     cancel: '取消批次', revise: '继续修改', release: '结束本轮并保留已发布的版本。评论会保持未解决，可补充说明后重新提交。',
     confirm: '结束本轮', released: '已结束本轮，可重新选择建议',
   },
   handoff: {
-    region: '交给 agent',
+    region: '交给 Agent',
     /** @param {number} count */
     waitingOpen: count => `${count} 条待处理的评论`,
     /** @param {number} count */
-    waitingAgent: count => `${count} 条给 agent 的评论`,
-    copyAll: '全部复制给 agent',
+    waitingAgent: count => `${count} 条给 Agent 的评论`,
+    copyAll: '复制 · Agent 解决评论',
     /** @param {number} count */
-    copiedAll: count => `已复制 ${count} 条评论，粘贴给你的 agent`,
-    hint: '粘贴给任何 agent 都能照着改。已接入的 agent，直接说「处理 Open Artifact 上的评论」。',
-    setUp: '接入 agent',
-    copyOne: '复制给 agent',
+    copiedAll: count => `已复制 ${count} 条评论，粘贴给你的 Agent`,
+    hint: '粘贴给任何 Agent 都能照着改。已接入的 Agent，直接说「处理 Open Artifact 上的评论」。',
+    setUp: '接入 Agent',
+    copyOne: '直接处理 · Agent 解决评论',
     /** @param {number} number */
-    copiedOne: number => `已复制评论 ${number}，粘贴给你的 agent`,
+    copiedOne: number => `已复制评论 ${number}，粘贴给你的 Agent`,
     copyFailed: '没有复制成功，请再试一次',
     copied: '已复制',
   },
@@ -242,7 +247,7 @@ export default {
     viewingOldPublished: ({ version, time, author }) => [`你在看 v${version}（`, time, `，${author} 发布），不是最新版本。`],
     showLatest: '看最新版本',
     /** @param {number} version */
-    overwriteWith: version => `用 v${version} 覆盖最新版本`,
+    overwriteWith: version => `用 v${version} 发布新版本`,
     latest: '最新',
     compare: '和上一版对比',
     menuLabel: '版本',
@@ -253,7 +258,9 @@ export default {
     comparing: '正在对比…',
     /** @param {number} version */
     versionFailed: version => `v${version} 没有加载出来，稍后再试。`,
-    sameText: '两个版本的文字一样',
+    /** @param {number} version */
+    preview: version => `预览 v${version}`,
+    sameText: '文字无变化。请切换预览，核对布局、图表和交互。',
     marks: { changed: '改', added: '新', removed: '删' },
     /** @param {number} count */
     changedCount: count => `改了 ${count} 处`,
@@ -261,29 +268,36 @@ export default {
     addedCount: count => `新增 ${count} 处`,
     /** @param {number} count */
     removedCount: count => `删了 ${count} 处`,
-    /** @param {number} version */
-    overwriteTitle: version => `用 v${version} 覆盖最新版本？`,
+    /** @param {number} version @param {number} next */
+    overwriteTitle: (version, next) => `用 v${version} 的内容发布 v${next}？`,
     /** @param {{ next: number, older: number, latest: number }} p */
     overwriteMessage: ({ next, older, latest }) => `会发布 v${next}，内容和 v${older} 一样。v${latest} 和更早的版本都会保留，随时可以再换回来。`,
     /** @param {number} version */
-    overwriteConfirm: version => `覆盖并发布 v${version}`,
+    overwriteConfirm: version => `发布 v${version}`,
     /** @param {{ older: number, published: number }} p */
-    overwritten: ({ older, published }) => `已用 v${older} 覆盖最新版本，发布为 v${published}`,
+    overwritten: ({ older, published }) => `已用 v${older} 的内容发布 v${published}`,
   },
   share: {
     loading: '正在加载…',
+    manage: '调整权限',
+    /** @param {number} count */
+    invitedCount: count => `指定名单 · ${count} 人`,
+    unprotected: '无需密码',
+    commentsOn: '显示评论及姓名', commentsOff: '不显示评论',
+    writeOn: '匿名可写共享数据', writeOff: '禁止匿名写入',
+    listedOn: '列入主页，可被搜索', listedOff: '不列入主页',
     whoCanSee: '谁能看到',
     publicLinksOff: '工作区管理员已关闭公开链接',
     visibilityDescriptions: {
       private: '只有你自己',
       specified: '只有你在下面添加的人',
       workspace: '默认。工作区所有成员都可以打开，可在下方调整成员权限',
-      public_link: '拿到链接的人不用登录就能打开，只看到页面本身',
+      public_link: '访客无需登录。请核对下方的公开范围和访问限制。',
     },
     emailPlaceholder: '输入对方的邮箱',
     emailLabel: '对方的邮箱',
     emailInvalid: '请输入有效的邮箱，比如 name@example.com',
-    add: '添加',
+    add: '邀请并发送邮件',
     givePersonMore: '给某个人更多权限',
     peopleHintSpecified: '添加后对方会收到邮件。可查看：使用页面；可评论：再加评论；可编辑：还能发布新版本。',
     peopleHint: '可以单独添加外部人员，或为特定成员设置更高的权限。添加后对方会收到邮件。',
@@ -297,7 +311,7 @@ export default {
     showsComments: '对外显示评论',
     showsCommentsHint: '访客可以看到评论和评论人的名字，但不能发表评论。',
     publicLink: '公开链接',
-    publicLinkHint: '访客只看到最新版本的页面，看不到版本记录和数据。',
+    publicLinkHint: '访客打开最新版本。以下设置会立即生效。',
     expiry: '有效期',
     password: '访问密码',
     listed: '列在我的主页',
@@ -330,7 +344,7 @@ export default {
     removePerson: name => `移除 ${name}`,
     confirmPublic: {
       title: '把这个页面设为公开？',
-      message: '任何拿到链接的人不用登录就能打开它。之后可以随时改回来。',
+      message: '请确认访客权限和链接有效期。',
       confirm: '设为公开',
     },
     access: {

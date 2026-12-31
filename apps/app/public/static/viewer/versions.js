@@ -201,6 +201,7 @@ export class VersionCompare {
   #steps = []
   #index = -1
   #comparison = 0
+  #previewTarget = null
 
   constructor({ bar, frame, versions, menu, stage }) {
     this.#bar = bar
@@ -211,7 +212,9 @@ export class VersionCompare {
     bar.querySelector('[data-compare-next]').addEventListener('click', () => this.step(1))
     bar.querySelector('[data-compare-previous]').addEventListener('click', () => this.step(-1))
     bar.querySelector('[data-compare-exit]').addEventListener('click', () => this.exit())
-    versions.addEventListener('shown', () => this.exit())
+    versions.addEventListener('shown', () => {
+      if (this.#previewTarget !== versions.shown) this.exit()
+    })
   }
 
   get isOpen() {
@@ -232,7 +235,7 @@ export class VersionCompare {
       const [before] = await Promise.all([this.#versions.pageUrlOf(from).then(url => this.#frame.blocksOf(url)), this.#frame.whenReady()])
       if (comparison !== this.#comparison) return
       if (!before) return this.#fail(m.viewerClient.versions.versionFailed(from))
-      this.#showDiff(BlockDiff.between(before, this.#frame.blocks))
+      this.#showDiff(BlockDiff.between(before, this.#frame.blocks), from, to)
     } catch (error) {
       if (comparison === this.#comparison) this.#fail(userMessageOf(error))
     }
@@ -245,6 +248,7 @@ export class VersionCompare {
 
   exit() {
     this.#comparison++
+    this.#previewTarget = null
     if (!this.isOpen) return
     this.#bar.hidden = true
     this.#steps = []
@@ -257,18 +261,43 @@ export class VersionCompare {
     this.#frame.stepTo(this.#steps[this.#index])
   }
 
-  #showDiff(diff) {
+  // VersionHistory swaps frames with the current reading position preserved.
+  #previewButton(from, to) {
+    const button = element('button', { type: 'button', className: 'xxd-btn', 'data-size': 'xs' }, m.viewerClient.versions.preview(from))
+    button.addEventListener('click', async () => {
+      button.disabled = true
+      const comparison = this.#comparison
+      const target = this.#versions.shown === to ? from : to
+      const place = this.#frame.readingPlace
+      this.#previewTarget = target
+      try {
+        const shown = await this.#versions.show(target)
+        if (!shown || this.#comparison !== comparison || this.#versions.shown !== target) return
+        await this.#frame.restoreReadingPlace(place)
+        button.textContent = m.viewerClient.versions.preview(target === to ? from : to)
+      } catch (error) {
+        this.#fail(userMessageOf(error))
+      } finally {
+        if (this.#previewTarget === target) this.#previewTarget = null
+        button.disabled = false
+        if (this.isOpen) button.focus({ preventScroll: true })
+      }
+    })
+    return button
+  }
+
+  #showDiff(diff, from, to) {
     this.#steps = BlockDiff.stepsOf(diff, this.#frame.blocks)
     this.#index = -1
     const kind = (name, label) => element('span', { className: 'viewer-compare__kind', 'data-kind': name }, element('i', { 'aria-hidden': 'true' }, m.viewerClient.versions.marks[name]), label)
     const legend = BlockDiff.isEmpty(diff)
-      ? [element('span', {}, m.viewerClient.versions.sameText)]
+      ? [element('span', {}, m.viewerClient.versions.sameText), this.#previewButton(from, to)]
       : [kind('changed', m.viewerClient.versions.changedCount(diff.changed.length)), kind('added', m.viewerClient.versions.addedCount(diff.added.length)), kind('removed', m.viewerClient.versions.removedCount(diff.removed.length))]
     this.#bar.querySelector('[data-compare-legend]').replaceChildren(...legend)
     for (const button of this.#bar.querySelectorAll('[data-compare-next], [data-compare-previous]')) button.disabled = this.#steps.length === 0
     this.#frame.showDiff(diff)
     this.step(1)
-    this.#bar.querySelector('[data-compare-next]').focus()
+    this.#bar.querySelector(this.#steps.length ? '[data-compare-next]' : '[data-compare-legend] button')?.focus()
   }
 }
 
@@ -295,7 +324,7 @@ export class VersionOverwrite {
     const latest = this.#versions.latest
     const nextVersion = latest + 1
     const confirmed = await Xxd.confirmDialog({
-      title: m.viewerClient.versions.overwriteTitle(olderVersion),
+      title: m.viewerClient.versions.overwriteTitle(olderVersion, nextVersion),
       message: m.viewerClient.versions.overwriteMessage({ next: nextVersion, older: olderVersion, latest }),
       cancelLabel: m.viewerClient.actions.cancel,
       confirmLabel: m.viewerClient.versions.overwriteConfirm(nextVersion),

@@ -6,7 +6,7 @@ export default {
   markAllRead: '全部标为已读',
   search: {
     open: '搜索页面',
-    placeholder: '搜索页面…',
+    placeholder: '搜索工作区页面…',
     empty: '没有找到匹配的页面',
     loading: '正在加载页面…',
     starredPages: '星标页面',

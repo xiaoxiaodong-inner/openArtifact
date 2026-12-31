@@ -46,6 +46,18 @@ describe('login page', () => {
     expect(markup).toContain('用 GitHub 登录')
   })
 
+  it('explains first use beside SSO but prioritizes the return path for gated links', async () => {
+    const providers = [{ providerId: 'github', label: 'GitHub', kind: 'social' as const }]
+    const render = (path: string) => LoginPage.render(messagesFor('zh-CN'), providers, path, null, false).text()
+    const home = await render('/')
+    const shared = await render('/a/demo')
+    expect(home).toContain('登录 Open Artifact')
+    expect(home).toMatch(/class="xxd-stack login-providers".*首次登录会为你创建个人工作区/)
+    expect(shared).toContain('登录后继续查看')
+    expect(shared).not.toContain('首次登录会为你创建个人工作区')
+    expect(shared).toContain('data-next-path="/a/demo"')
+  })
+
   it('says sign-in will lead back to the page the person came from, only when there is one', async () => {
     const fromSharedLink = await pageText('/login?next=/a/some-artifact')
     const plain = await pageText('/login')
@@ -119,10 +131,10 @@ describe('home page', () => {
     const reviewerForMeMarkup = await pageText('/?filter=waiting_for_me', reviewerCookie)
 
     expect(homeMarkup).toContain('2 条未解决评论</span>')
-    expect(homeMarkup).toContain('1 条未解决评论 · 其中 1 条给 agent')
+    expect(homeMarkup).toContain('1 条未解决评论 · 其中 1 条修改建议')
     expect(homeMarkup).toContain('等我处理')
-    expect(homeMarkup).toContain('等我的 agent 处理')
-    expect(homeMarkup).not.toContain('待 agent 处理')
+    expect(homeMarkup).toContain('等我的 Agent 处理')
+    expect(homeMarkup).not.toContain('待 Agent 处理')
     expect(homeMarkup).toContain('data-xxd-popover="notification-panel"')
     expect(forMeMarkup).toContain('Asked me')
     expect(forMeMarkup).toContain('Answered me')
@@ -133,7 +145,7 @@ describe('home page', () => {
     expect(reviewerForMeMarkup).not.toContain('Answered me')
   })
 
-  it('finds artifacts by title, author name or agent, keeps search across sort/source changes, and resets search when switching sidebar views', async () => {
+  it('finds artifacts by title, author name or agent, keeps search across sort/source changes, and retains supported filters when switching sidebar views', async () => {
     await app.request('/api/me', { method: 'PATCH', cookie: reviewerCookie, body: { name: '周晓' } })
     const reviewerToken = await app.createToken(reviewerCookie)
     await app.publish({ token: reviewerToken, agentClient: 'Gemini CLI' }, 'Quarterly numbers')
@@ -149,7 +161,7 @@ describe('home page', () => {
     expect(withinSource).toMatch(/搜索「quarterly」· 1 个/)
     expect(withinSource).toContain('<option value="/?agent=Gemini+CLI&amp;sort=title&amp;q=quarterly"')
     expect(withinSource).toMatch(/class="home-pill__clear" href="\/\?q=quarterly" aria-label="清除筛选：Gemini CLI"/)
-    expect(withinSource).toMatch(/class="xxd-sidebar__item"\s+href="\/\?filter=mine"/)
+    expect(withinSource).toMatch(/class="xxd-sidebar__item"\s+href="\/\?filter=mine&amp;agent=Gemini\+CLI&amp;q=quarterly"/)
   })
 
   it('scopes facet counts to the current sidebar view, supports author filtering, and switches cleanly between grid and list views', async () => {
@@ -171,6 +183,9 @@ describe('home page', () => {
     // Author filter narrows strictly to that author's artifacts.
     expect(byAuthor).toContain('Reviewer Cursor Doc')
     expect(byAuthor).not.toContain('Author Claude Doc')
+    expect(byAuthor).toMatch(/href="\/\?filter=mine" title="[^"]+" data-resets-scope/)
+    expect(byAuthor).toContain(`href="/?filter=starred&amp;author=${reviewerMe.user.userId}"`)
+    expect(byAuthor).toContain('data-xxd-menu="home-filters"')
     // List view renders a compact table with zero preview iframes or data-preview-src attributes.
     expect(listView).toContain('artifact-list-table')
     expect(listView).toContain('Reviewer Cursor Doc')
@@ -181,10 +196,11 @@ describe('home page', () => {
     const noMatch = await pageText('/?filter=mine&q=zzzz-nothing', authorCookie)
     const nothingShared = await pageText('/?filter=shared', authorCookie)
 
+    expect(noMatch).toContain('href="/?q=zzzz-nothing">在当前工作区搜索')
     expect(noMatch).toContain('没有找到「zzzz-nothing」')
     expect(noMatch).toContain('href="/?filter=mine">清除搜索')
     expect(nothingShared).toContain('还没有人把页面分享给你')
-    expect(nothingShared).toContain('<h1 class="xxd-page-header__title">分享给我的</h1>')
+    expect(nothingShared).toContain('<h1 class="xxd-page-header__title">分享给我的<span class="home-scope">跨工作区 · <span class="home-count" data-total="0">0 个页面</span></span></h1>')
   })
 
   it('keeps long titles to two lines with the full title on hover, and says who published through what', async () => {
@@ -249,7 +265,9 @@ describe('home page', () => {
       return authorHome.slice(authorHome.lastIndexOf('<article class="xxd-card artifact-card"', titleAt), authorHome.indexOf('</article>', titleAt))
     }
 
-    expect(cardOf('Team roadmap')).not.toContain('工作区内可见')
+    expect(cardOf('Team roadmap')).not.toContain('class="artifact-chip" data-visibility="workspace"')
+    expect(cardOf('Team roadmap')).toContain('data-audience="工作区内可见"')
+    expect(cardOf('Private notes')).toContain('data-audience="私有"')
     expect(cardOf('Private notes')).toMatch(/<span class="artifact-chip" data-visibility="private"[^>]*>.*私有<\/span>/)
     expect(cardOf('Team roadmap')).not.toContain('>v1</span>')
     expect(cardOf('Revised brief')).toContain('<span class="xxd-mono">v2</span>')
@@ -288,7 +306,7 @@ describe('home page', () => {
     const secondPage = await pageText('/?filter=mine&from=24', ownerCookie)
 
     expect(cardTitlesOf(firstPage)).toHaveLength(24)
-    expect(firstPage).toContain('<span class="home-count">25</span>')
+    expect(firstPage).toContain('<span class="home-count" data-total="25">25 个页面</span>')
     expect(firstPage).toMatch(/<a [^>]*href="\/\?filter=mine&amp;from=24"[^>]*data-load-more/)
     expect(cardTitlesOf(secondPage)).toHaveLength(1)
     expect([...cardTitlesOf(firstPage), ...cardTitlesOf(secondPage)].sort()).toEqual(titles)
@@ -307,12 +325,24 @@ describe('viewer page', () => {
 
     expect(authorMarkup).toMatch(/<button [^>]*aria-pressed="false" aria-keyshortcuts="C"[^>]*data-comment-mode/)
     expect(authorMarkup).toContain('aria-controls="viewer-drawer"')
+    expect(authorMarkup).toContain('data-write-comment')
+    expect(authorMarkup).toContain('标为修改建议')
     expect(authorMarkup).toMatch(/<form class="viewer-composer" role="dialog" aria-label="写评论"/)
     expect(authorMarkup).toContain('placeholder="写评论…"')
     expect(authorMarkup).toContain('这个页面在隔离环境里运行，读不到你的登录信息')
     expect(authorMarkup).toContain('<link rel="stylesheet" href="/static/viewer.css">')
     expect(configOf(authorMarkup)).toMatchObject({ shownVersion: 1, currentVersion: 1, title: '</script><script>alert(1)</script>', permissions: { canComment: true, canEdit: true } })
     expect(authorMarkup).not.toContain('<script>alert(1)</script>')
+  })
+
+  it('shows a public audience without exposing write controls to an anonymous visitor', async () => {
+    const published = await app.publish({ token: agentToken }, 'Public preview', '<p>For review</p>', 'public_link')
+    const response = await app.request(published.path)
+    const markup = await response.text()
+    expect(response.status).toBe(200)
+    expect(configOf(markup).permissions.canComment).toBe(false)
+    expect(markup).not.toContain('data-write-comment')
+    expect(configOf(markup).audience).toContain('公开链接')
   })
 
   it('tells an older version from the latest and offers overwriting the latest only to people who can edit', async () => {
@@ -415,6 +445,8 @@ describe('settings', () => {
 
     expect(settingsMarkup).toMatch(/<input type="radio" class="xxd-radio" name="scope" id="token-scope-publish" value="publish" checked>/)
     expect(settingsMarkup).toMatch(/name="scope" id="token-scope-full" value="full">/)
+    expect(settingsMarkup).toContain('页面与协作')
+    expect(settingsMarkup).toContain('不能修改谁能看到它')
     expect(JSON.parse(settingsConfig).accessTokens[0]).toHaveProperty('scope', 'publish')
   })
 
@@ -422,11 +454,11 @@ describe('settings', () => {
     const settingsMarkup = await pageText('/settings/agents', authorCookie)
     const tokenSlots = settingsMarkup.match(/data-token-slot/g) ?? []
 
-    expect(settingsMarkup).toContain('1 · 给这个 agent 起个名字')
+    expect(settingsMarkup).toContain('1 · 给这个 Agent 起个名字')
     expect(settingsMarkup).toContain('<label class="xxd-label" for="token-name">名字</label>')
     expect(settingsMarkup).toContain('<label class="xxd-label" for="token-expiry">有效期</label>')
     expect(settingsMarkup).toContain('这个 token 只显示这一次。离开这个页面后就看不到了。')
-    expect(settingsMarkup).toContain('让 agent 发布一个测试页')
+    expect(settingsMarkup).toContain('让 Agent 发布一个测试页')
     expect(settingsMarkup).not.toContain('oa_pat_…')
     expect(tokenSlots.length).toBeGreaterThanOrEqual(6)
     expect(settingsMarkup).toContain('http_headers = { Authorization = &quot;Bearer <span data-token-slot></span>&quot; }')

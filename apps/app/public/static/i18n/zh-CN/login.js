@@ -2,12 +2,15 @@
 export default {
   pageTitle: '登录 · Open Artifact',
   story: {
-    headlineFirst: '你的 agent 做的页面，',
+    headlineFirst: '你的 Agent 做的页面，',
     headlineSecond: '在这里被看见、被讨论。',
-    pitch: 'Claude Code、Codex、Cursor 发布的页面都在这里。打开就能看，在页面上直接评论，再让 agent 去改。',
+    pitch: 'Claude Code、Codex、Cursor 发布的页面都在这里。打开就能看，在页面上直接评论，再让 Agent 去改。',
     storage: '免费使用。第一次登录就有你自己的工作区，也可以邀请别人一起用。',
-    shot: { title: 'Q3 增长复盘', share: '分享', comment: '把留存率画成折线图', forAgent: '给 agent', published: 'Claude Code 发布了 v2' },
+    shot: { title: 'Q3 增长复盘', share: '分享', comment: '请把最高的一列标成橙色', forAgent: '修改建议', published: 'Claude Code 发布了 v2' },
   },
+  ssoTitle: '登录 Open Artifact',
+  continue: '登录后继续查看',
+  firstVisit: '首次登录会为你创建个人工作区。',
   heading: '登录或注册',
   intro: '输入邮箱，我们发一个 6 位验证码。新邮箱会自动注册。',
   returnsToPage: '你要打开的页面需要登录后才能看。登录后会直接打开它。',

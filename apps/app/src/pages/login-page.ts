@@ -39,12 +39,12 @@ export class LoginPage {
       <p class="xxd-text" data-variant="secondary">${m.login.story.pitch}</p>
       <div class="xxd-cluster">${AGENTS_ON_STAGE.map(agent => html`<span class="xxd-badge">${PageShell.icon('Bot', 14)}${agent}</span>`)}</div>
     </div>
-    <footer class="xxd-text" data-variant="caption">${m.login.story.storage}</footer>
+    ${showEmailForm ? html`<footer class="xxd-text" data-variant="caption">${m.login.story.storage}</footer>` : ''}
   </section>
   <main class="login-panel" id="main" tabindex="-1">
     <div class="login-panel__locale">${PageShell.localeSwitch(m)}</div>
     <div class="xxd-auth login-card" data-next-path="${nextPath}">
-      <h2 class="xxd-auth__name">${m.login.heading}</h2>
+      <h2 class="xxd-auth__name">${invitation || showEmailForm ? m.login.heading : nextPath === '/' ? m.login.ssoTitle : m.login.continue}</h2>
       ${invitation ? LoginPage.#invitationBanner(m, invitation) : showEmailForm ? html`<p class="xxd-auth__line" data-email-step-intro>${m.login.intro}</p>` : ''}
       ${nextPath !== '/' && !invitation ? html`<div class="xxd-banner login-gate" data-size="sm" role="status">${PageShell.icon('Lock')}<p class="xxd-banner__text">${m.login.returnsToPage}</p></div>` : ''}
       <div class="xxd-banner" data-tone="danger" id="login-error" role="alert" hidden>${PageShell.icon('TriangleAlert')}<p class="xxd-banner__text" data-error-text></p></div>
@@ -66,7 +66,7 @@ export class LoginPage {
         </div>
         <div class="login-code__resend"><span>${m.login.noMail}</span><button type="button" class="xxd-link" data-resend></button></div>
       </form>`
-          : html`<div class="xxd-stack login-providers">${providerButtons}</div>`
+          : html`<div class="xxd-stack login-providers">${providerButtons}${nextPath === '/' && !invitation ? html`<p class="xxd-auth__line">${m.login.firstVisit}</p>` : ''}</div>`
       }
     </div>
   </main>
