@@ -86,6 +86,9 @@ export default /** @satisfies {import('../messages').Messages['client']} */ ({
     copyFailed: "Couldn't copy link. Please try again.",
     templatePromptCopied: 'Copied agent prompt',
     templatePromptCopyFailed: "Couldn't copy prompt. Please try again.",
+    starred: title => `Starred “${title}”`,
+    unstarred: title => `Removed star from “${title}”`,
+    starFailed: message => `Couldn't update star. ${message}`,
     renamed: title => `Renamed to “${title}”`,
     renameFailed: message => `Couldn't rename it. ${message}`,
     selectedCount: count => `${count} selected`,
@@ -94,7 +97,7 @@ export default /** @satisfies {import('../messages').Messages['client']} */ ({
     batchPurgeConfirm: 'Delete forever',
     batchRestored: count => `Restored ${plural(count, 'artifact', 'artifacts')}`,
     batchPurged: count => `Deleted ${plural(count, 'artifact', 'artifacts')} forever`,
-    batchPartial: ({ succeeded, failed }) => `Completed ${succeeded}; ${failed} failed.`,
+    batchPartial: ({ succeeded, failed }) => `${succeeded} completed, ${failed} failed. Failed items remain selected for retry.`,
   },
   login: {
     errors: {
@@ -127,7 +130,7 @@ export default /** @satisfies {import('../messages').Messages['client']} */ ({
   },
   settings: {
     tokens: {
-      scopes: { publish: 'Publish only', full: 'Full access' },
+      scopes: { publish: 'Pages & collaboration', full: 'Full access' },
       states: { revoked: 'Revoked', expired: 'Expired', expiringSoon: 'Expires soon', active: 'Active' },
       columns: { name: 'Name', scope: 'Access', lastUsed: 'Last used', expires: 'Expires', state: 'Status' },
       neverUsed: 'Never used',
@@ -162,7 +165,7 @@ export default /** @satisfies {import('../messages').Messages['client']} */ ({
       batchRemoveConfirm: 'Take down selected',
       batchRemoved: count => `Took down ${plural(count, 'artifact', 'artifacts')}`,
       batchRestored: count => `Restored ${plural(count, 'artifact', 'artifacts')}`,
-      batchPartial: ({ succeeded, failed }) => `${succeeded} succeeded, ${failed} failed`,
+      batchPartial: ({ succeeded, failed }) => `${succeeded} succeeded, ${failed} failed. Failed items remain selected for retry.`,
       removedBadge: 'Taken down',
       deletedBadge: 'Deleted',
       activeBadge: 'Restored',

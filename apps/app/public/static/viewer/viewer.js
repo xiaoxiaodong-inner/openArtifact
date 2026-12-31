@@ -58,16 +58,40 @@ const handoff = permissions.canEdit
   ? new AgentHandoff(m.viewerClient.agentPrompt, { artifactId: config.artifactId, title: config.title, version: config.currentVersion, url: `${location.origin}${config.path}`, guideUrl: `${location.origin}/llms.txt` })
   : null
 const reviews = handoff ? new ReviewPanel({ config, threads, versions, compare, drawer, stage }) : null
-const list = threads ? new CommentList({ element: drawerElement.querySelector('[data-drawer-view="comments"]'), artifactId: config.artifactId, threads, drawer, stage, canComment: permissions.canComment, byTouch: writesByTouch, handoff, reviews }) : null
+const list = threads ? new CommentList({ element: drawerElement.querySelector('[data-drawer-view="comments"]'), artifactId: config.artifactId, threads, drawer, stage, canComment: permissions.canComment, canSeeVersions: permissions.canSeeVersions, byTouch: writesByTouch, handoff, reviews }) : null
 const pins = threads ? new CommentPins({ frame, threads, list, isShowingLatest: () => versions?.isShowingLatest ?? true }) : null
 
 if (threads) {
   versions?.addEventListener('shown', () => list.render())
   threads.addEventListener('change', () => topBar.showOpenCount(threads.openCount))
+  // Preserve a paragraph across wide-screen reflow. A thread selection takes precedence.
+  const panelChanges = new MutationObserver(() => {
+    if (matchMedia('(min-width: 1280px)').matches && !list.activeId) frame.restoreReadingPlace(frame.readingPlace)
+  })
+  panelChanges.observe(drawerElement, { attributes: true, attributeFilter: ['hidden'] })
   countButton.addEventListener('click', () => drawer.toggle('comments'))
   list.addEventListener('select', event => {
     const { thread, reveal } = event.detail
-    if (reveal && thread.anchor) frame.scrollToAnchor(thread.anchor)
+    const anchor = pins.anchorOf(thread)
+    if (anchor) drawerElement.toggleAttribute('data-dock-left', anchor.x > 0.5)
+    if (reveal && anchor) frame.scrollToAnchor(anchor)
+  })
+  list.addEventListener('original', async ({ detail: thread }) => {
+    const anchor = thread.anchor
+    if (!versions || !anchor?.version) return
+    try {
+      drawer.close()
+      if (await versions.show(anchor.version)) {
+        frame.scrollToAnchor(anchor)
+        const exact = anchor.quote?.exact || anchor.textQuote
+        const matches = exact ? frame.blocks.filter(block => block.text.includes(exact)) : []
+        if (matches.length !== 1) return
+        const heading = frame.blocks.slice(0, frame.blocks.indexOf(matches[0]) + 1).findLast(block => /^h[1-6]$/i.test(block.tag))
+        if (heading) Xxd.toast(`v${anchor.version} · ${heading.text.slice(0, 80)}`, { within: stage })
+      }
+    } catch (error) {
+      Xxd.toast(userMessageOf(error), { tone: 'danger', within: stage })
+    }
   })
   threads.load().then(() => list.showLinkedComment(), error => {
     drawerElement.querySelector('[data-comment-threads]').replaceChildren(element('p', { className: 'viewer-drawer__status' }, m.viewerClient.comments.loadFailed(userMessageOf(error))))
@@ -81,6 +105,32 @@ const composer = permissions.canComment ? new Composer({ form: stage.querySelect
 const coach = permissions.canComment ? new CoachMark(viewer.querySelector('[data-coach]')) : null
 
 if (commentMode) {
+  viewer.querySelector('[data-write-comment]')?.addEventListener('click', () => {
+    drawer.close()
+    commentMode.set(true)
+    stage.querySelector('[data-exit-comment-mode]').focus()
+  })
+  let relocating = null
+  list.addEventListener('relocate', ({ detail: thread }) => {
+    drawer.close()
+    commentMode.set(true)
+    relocating = thread.id
+    stage.querySelector('[data-mode-hint-text]').textContent = m.viewerClient.comments.locateHint
+  })
+  frame.addEventListener('target-picked', event => {
+    if (!relocating) return composer.open(event.detail)
+    const threadId = relocating
+    commentMode.set(false)
+    frame.focusAnchor(null)
+    pins.relocate(threadId, event.detail.anchor)
+    list.select(threadId, { reveal: false, focus: true })
+    Xxd.toast(m.viewerClient.comments.localPin, { within: stage })
+  })
+  commentMode.addEventListener('change', () => { relocating = null })
+  versions?.addEventListener('shown', () => {
+    commentMode.set(false)
+    pins.render()
+  })
   composer.addEventListener('open', () => {
     commentMode.set(false)
     coach.dismiss()

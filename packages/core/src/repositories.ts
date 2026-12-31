@@ -3,6 +3,7 @@ import type { AbuseReports } from './abuse-reports.ts'
 import type { AccessTokenRepository } from './access-token-repository.ts'
 import type { ArtifactAccessRepository } from './artifact-access-repository.ts'
 import type { ArtifactRepository } from './artifact-repository.ts'
+import type { ArtifactStarRepository } from './artifact-star-repository.ts'
 import type { AuditLog } from './audit-log.ts'
 import type { CommentRepository } from './comment-repository.ts'
 import type { DirectUploads } from './direct-uploads.ts'
@@ -22,6 +23,7 @@ export interface Repositories {
   artifacts: ArtifactRepository
   directUploads: DirectUploads
   artifactAccess: ArtifactAccessRepository
+  artifactStars: ArtifactStarRepository
   comments: CommentRepository
   reviews: ReviewBatches
   notifications: NotificationRepository

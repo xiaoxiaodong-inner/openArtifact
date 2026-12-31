@@ -99,13 +99,17 @@ export interface ArtifactSummary {
   sourceTemplate?: string | null
 }
 
-/** SQL-backed query parameters for searching and paging artifacts within a workspace. */
-export interface ArtifactWorkspaceSearch {
+/** Cross-workspace filter criteria shared by granted and starred artifact searches. */
+export interface ArtifactCrossWorkspaceSearch {
   search?: string
   authorId?: string | null
   /** Empty string matches web-published artifacts (published_via IS NULL); null/undefined matches any source. */
   agent?: string | null
   visibility?: ArtifactVisibility | null
+}
+
+/** SQL-backed query parameters for searching and paging artifacts within a workspace. */
+export interface ArtifactWorkspaceSearch extends ArtifactCrossWorkspaceSearch {
   removed?: boolean
   sort?: 'updated' | 'title'
   /** When set, pre-filters active rows to those potentially visible to this user (still verified through ArtifactAccess). */
@@ -186,8 +190,12 @@ export interface ArtifactRepository extends ArtifactFileSource {
   searchWorkspace(workspaceId: string, query: ArtifactWorkspaceSearch): Promise<ArtifactSearchPage>
   /** The active artifacts granted to the user one by one, in every workspace, most recently updated first. */
   listGrantedTo(userId: string): Promise<ArtifactSummary[]>
-  /** Searches active artifacts granted to the user across every workspace, bounded by `limit`. */
-  searchGrantedTo(userId: string, search: string, limit: number): Promise<ArtifactSummary[]>
+  /** Searches active artifacts granted to the user across every workspace matching the given filters. */
+  searchGrantedTo(userId: string, query: ArtifactCrossWorkspaceSearch | string, limit?: number): Promise<ArtifactSummary[]>
+  /** Active artifacts starred by the user across every workspace, most recently starred first. */
+  listStarredBy(userId: string): Promise<{ summary: ArtifactSummary; starredAt: number }[]>
+  /** Searches active artifacts starred by the user across every workspace matching the given filters, most recently starred first. */
+  searchStarredBy(userId: string, query: ArtifactCrossWorkspaceSearch): Promise<{ summary: ArtifactSummary; starredAt: number }[]>
   /** Total stored file bytes across all versions for each artifact in the workspace. */
   fileBytesByArtifact(workspaceId: string): Promise<Map<string, number>>
   /** The author's active artifacts they put on their personal page, in every workspace, most recently updated first. */

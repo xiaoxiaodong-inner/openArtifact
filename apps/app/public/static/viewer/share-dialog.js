@@ -139,6 +139,8 @@ export class ShareDialog extends EventTarget {
   #viewer
   #draft = null
   #emailToAdd = ''
+  #roleToAdd = null
+  #request = 0
   #peopleOpen = false
 
   constructor(dialog, config) {
@@ -152,6 +154,21 @@ export class ShareDialog extends EventTarget {
     dialog.querySelector('#share-form').addEventListener('submit', event => event.preventDefault())
     for (const closer of dialog.querySelectorAll('[data-close-share]')) closer.addEventListener('click', () => this.close())
     dialog.querySelector('[data-copy-link]').dataset.copy = location.origin + location.pathname
+    // Visual viewport shrinks with the software keyboard, even where dvh stays unchanged.
+    const viewport = window.visualViewport
+    const fit = () => {
+      if (!dialog.open || !viewport) return
+      dialog.style.setProperty('--share-height', `${Math.floor(viewport.height * .94)}px`)
+      if (dialog.contains(document.activeElement) && document.activeElement.matches('input:focus')) {
+        document.activeElement.scrollIntoView({ block: 'nearest' })
+      }
+    }
+    dialog.addEventListener('close', () => viewport?.removeEventListener('resize', fit))
+    dialog.addEventListener('toggle', () => {
+      if (!dialog.open) return
+      fit()
+      viewport?.addEventListener('resize', fit)
+    })
     this.showTitle(config.title)
   }
 
@@ -169,18 +186,27 @@ export class ShareDialog extends EventTarget {
 
   /** Opens the dialog; with `askedBy`, the member who asked for access is filled in, one click from being added. */
   async open({ askedBy = null } = {}) {
+    const request = ++this.#request
     this.#draft = null
     this.#peopleOpen = false
+    this.#body.inert = false
+    this.#emailToAdd = ''
+    this.#roleToAdd = null
+    this.#dialog.querySelector('[data-copy-link]').disabled = true
+    this.#dialog.querySelector('[data-share-audience]').replaceChildren()
     this.#body.replaceChildren(element('p', { className: 'viewer-drawer__status' }, element('span', { className: 'xxd-spinner', 'aria-hidden': 'true' }), m.viewerClient.share.loading))
     this.#showStatus('')
     Xxd.openDialog(this.#dialog)
     try {
-      this.#draft = new SharingDraft(await api(this.#sharingPath))
+      const saved = await api(this.#sharingPath)
+      if (request !== this.#request) return
+      this.#draft = new SharingDraft(saved)
       if (askedBy) this.#prepareToAdd(askedBy)
       this.#render()
       if (this.#emailToAdd) this.#dialog.querySelector('.share-grant-form [type="submit"]')?.focus()
       this.#emailToAdd = ''
     } catch (error) {
+      if (request !== this.#request) return
       this.#body.replaceChildren(element('div', { className: 'xxd-banner', 'data-tone': 'danger', role: 'alert' }, element('p', { className: 'xxd-banner__text' }, userMessageOf(error))))
     }
   }
@@ -194,8 +220,35 @@ export class ShareDialog extends EventTarget {
     this.#emailToAdd = member.email
   }
 
-  // The control just used keeps the focus across the redraw that follows its change.
+  #audience(saved) {
+    const link = saved.publicLink
+    const label = this.#visibilityLabels[saved.visibility]
+    if (saved.visibility === 'specified') return m.viewerClient.share.invitedCount(saved.grants.length)
+    if (saved.visibility !== 'public_link') return label
+    return [label, link.hasPassword && m.labels.hasPassword, link.expiresAt !== null && this.#expiry(link)].filter(Boolean).join(' · ')
+  }
+
+  #expiry(link) {
+    return link.expiresAt === null ? m.viewerClient.share.neverExpires : link.expiresAt > Date.now() ? m.labels.expiresOn(dateText(link.expiresAt)) : m.labels.expired
+  }
+
+  #publicSummary(link) {
+    const words = m.viewerClient.share
+    return [link.showsComments ? words.commentsOn : words.commentsOff,
+      link.anonymousWriteEnabled ? words.writeOn : words.writeOff,
+      link.listed ? words.listedOn : words.listedOff,
+      link.hasPassword ? words.passwordSet : words.unprotected, this.#expiry(link)].join(' · ')
+  }
+
   #render() {
+    const { saved } = this.#draft
+    const copy = this.#dialog.querySelector('[data-copy-link]')
+    const audience = this.#audience(saved)
+    copy.disabled = false
+    copy.dataset.copyDone = [m.viewer.share.linkCopied, audience].join(' · ')
+    this.#dialog.querySelector('[data-share-audience]').replaceChildren(icon(VISIBILITY_ICONS[saved.visibility], 14), audience)
+
+    // Keep focus on the control just used, including when a save fails.
     const focusedId = this.#dialog.contains(document.activeElement) ? document.activeElement.id : ''
     this.#body.replaceChildren(...[this.#visibilityChoices(), this.#peopleSection(), this.#publicLinkSection()].filter(Boolean))
     if (focusedId) this.#body.querySelector(`#${CSS.escape(focusedId)}`)?.focus()
@@ -212,20 +265,26 @@ export class ShareDialog extends EventTarget {
   async #apply(undoText = null) {
     if (!this.#draft.hasChanges) return this.#render()
     const before = this.#draft.saved
+    const request = this.#request
+    this.#dialog.querySelector('[data-copy-link]').disabled = true
     this.#body.inert = true
     this.#showStatus(m.viewerClient.share.saving)
     try {
       const saved = await api(this.#sharingPath, { method: 'PUT', body: this.#draft.toRequest() })
+      if (request !== this.#request) return
+      this.#emailToAdd = ''
+      this.#roleToAdd = null
       this.#draft = new SharingDraft(saved)
       this.#showStatus(m.viewerClient.share.savedNow)
-      this.dispatchEvent(new CustomEvent('saved', { detail: { label: this.#visibilityLabels[saved.visibility], visibility: saved.visibility } }))
+      this.dispatchEvent(new CustomEvent('saved', { detail: { label: this.#visibilityLabels[saved.visibility], audience: this.#audience(saved), visibility: saved.visibility } }))
       if (undoText) Xxd.toast(undoText, { within: this.#dialog, action: { label: m.viewerClient.share.undo, onClick: () => this.#putBack(before) } })
     } catch (error) {
+      if (request !== this.#request) return
       this.#draft = new SharingDraft(before)
       this.#showStatus('')
       Xxd.toast(userMessageOf(error), { tone: 'danger', within: this.#dialog })
     } finally {
-      this.#body.inert = false
+      if (request === this.#request) this.#body.inert = false
     }
     this.#render()
   }
@@ -241,7 +300,7 @@ export class ShareDialog extends EventTarget {
   // Anyone holding the link will see a public page, so making it public is always a deliberate second press.
   #confirmPublic() {
     const { confirmPublic } = m.viewerClient.share
-    return Xxd.confirmDialog({ title: confirmPublic.title, message: confirmPublic.message, confirmLabel: confirmPublic.confirm, cancelLabel: m.viewerClient.actions.cancel, closeLabel: m.viewerClient.actions.close })
+    return Xxd.confirmDialog({ title: confirmPublic.title, message: [confirmPublic.message, this.#publicSummary(this.#draft.saved.publicLink)].join(' '), confirmLabel: confirmPublic.confirm, cancelLabel: m.viewerClient.actions.cancel, closeLabel: m.viewerClient.actions.close })
   }
 
   /** Closes the dialog; resolves to true, since nothing in it waits to be saved. */
@@ -323,7 +382,7 @@ export class ShareDialog extends EventTarget {
       return [reveal]
     }
     const emailInput = element('input', { className: 'xxd-input', 'data-size': 'sm', id: 'grant-email', type: 'email', required: true, placeholder: m.viewerClient.share.emailPlaceholder, 'aria-label': m.viewerClient.share.emailLabel, list: 'workspace-members', value: this.#emailToAdd, 'data-error-type': m.viewerClient.share.emailInvalid })
-    const roleSelect = ShareDialog.#roleSelect(this.#draft.roleForNewPerson, 'grant-role')
+    const roleSelect = ShareDialog.#roleSelect(this.#roleToAdd ?? this.#draft.roleForNewPerson, 'grant-role')
     const addForm = element('form', { className: 'share-grant-form', 'data-xxd-validate': true },
       element('div', { className: 'xxd-field share-grant-form__email' }, emailInput), ShareDialog.#selectBox(roleSelect), element('button', { type: 'submit', className: 'xxd-btn', 'data-size': 'sm' }, m.viewerClient.share.add))
     submitOnce(addForm, () => this.#addPerson(emailInput, roleSelect.value))
@@ -374,7 +433,8 @@ export class ShareDialog extends EventTarget {
     return element('section', { className: 'xxd-stack share-section' },
       element('div', { className: 'xxd-text-pair' },
         element('h3', { className: 'share-section__title' }, m.viewerClient.share.publicLink),
-        element('p', { className: 'xxd-text', 'data-variant': 'caption' }, m.viewerClient.share.publicLinkHint)),
+        element('p', { className: 'xxd-text', 'data-variant': 'caption' }, m.viewerClient.share.publicLinkHint),
+        element('p', { className: 'share-summary', role: 'status' }, this.#publicSummary(this.#draft.saved.publicLink))),
       element('div', { className: 'xxd-layout', 'data-cols': '2up' },
         element('div', { className: 'xxd-field' }, element('label', { className: 'xxd-label', for: 'link-expiry' }, m.viewerClient.share.expiry), element('label', { className: 'xxd-select' }, expirySelect)),
         element('div', { className: 'xxd-field' }, element('label', { className: 'xxd-label', for: 'link-password', 'data-optional': true }, m.viewerClient.share.password), this.#passwordControl())),
@@ -450,13 +510,22 @@ export class ShareDialog extends EventTarget {
 
   // A person the dialog cannot add is explained under the email field, where the person typed it.
   async #addPerson(emailInput, role) {
+    const request = this.#request
+    this.#emailToAdd = emailInput.value
+    this.#roleToAdd = role
+    this.#body.inert = true
     try {
       const person = await api(`${this.#sharingPath}/people?email=${encodeURIComponent(emailInput.value.trim())}`)
+      if (request !== this.#request) return
       Xxd.setFieldError(emailInput, '')
       this.#draft.addPerson(person, role)
       await this.#apply()
+      if (request !== this.#request) return
+      this.#body.inert = false
       this.#dialog.querySelector('#grant-email')?.focus()
     } catch (error) {
+      if (request !== this.#request) return
+      this.#body.inert = false
       if (error.field === 'email') Xxd.setFieldError(emailInput, userMessageOf(error), { focus: true })
       else Xxd.toast(userMessageOf(error), { tone: 'danger', within: this.#dialog })
     }

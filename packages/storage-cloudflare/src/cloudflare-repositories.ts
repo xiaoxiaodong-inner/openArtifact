@@ -4,6 +4,7 @@ import { CloudflareAbuseReports } from './cloudflare-abuse-reports.ts'
 import { CloudflareAccessTokenRepository } from './cloudflare-access-token-repository.ts'
 import { CloudflareArtifactAccessRepository } from './cloudflare-artifact-access-repository.ts'
 import { CloudflareArtifactRepository } from './cloudflare-artifact-repository.ts'
+import { CloudflareArtifactStarRepository } from './cloudflare-artifact-star-repository.ts'
 import { CloudflareAuditLog } from './cloudflare-audit-log.ts'
 import { CloudflareCommentRepository } from './cloudflare-comment-repository.ts'
 import { CloudflareDirectUploads } from './cloudflare-direct-uploads.ts'
@@ -23,6 +24,7 @@ export function cloudflareRepositories(db: D1Database, files: R2Bucket): Reposit
     artifacts: new CloudflareArtifactRepository(db, files),
     directUploads: new CloudflareDirectUploads(db, files),
     artifactAccess: new CloudflareArtifactAccessRepository(db),
+    artifactStars: new CloudflareArtifactStarRepository(db),
     comments: new CloudflareCommentRepository(db),
     reviews: new CloudflareReviewBatches(db),
     notifications: new CloudflareNotificationRepository(db),

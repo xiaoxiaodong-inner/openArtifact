@@ -7,33 +7,33 @@ export default {
   actions: '操作',
   agents: {
     upcoming: '接下来的步骤',
-    description: 'Claude Code、Codex、Cursor、Gemini CLI 等 agent 以你的身份发布和修改页面。agent 能做什么，由 token 的权限决定。',
+    description: 'Claude Code、Codex、Cursor、Gemini CLI 等 Agent 以你的身份发布和修改页面。Agent 能做什么，由 token 的权限决定。',
     naming: {
-      title: '1 · 给这个 agent 起个名字',
-      description: '每个 agent 用自己的 token，丢了或不用了就单独撤销。名字只有你看得到。',
+      title: '1 · 给这个 Agent 起个名字',
+      description: '每个 Agent 用自己的 token，丢了或不用了就单独撤销。名字只有你看得到。',
       nameLabel: '名字',
       namePlaceholder: '例如 Claude Code · 工作机',
-      nameRequired: '给 agent 起个名字，比如它装在哪台机器上',
+      nameRequired: '给 Agent 起个名字，比如它装在哪台机器上',
       expiryLabel: '有效期',
       expiry: { 90: '90 天', 30: '30 天', 365: '1 年', never: '永不过期' },
       scopeLabel: '权限',
       scopes: {
-        publish: { label: '仅发布', description: '发布、更新和读取页面，处理评论和共享数据；不能修改谁能看到它。' },
-        full: { label: '完全权限', description: '和你在网页上能做的一样，也能修改分享设置，比如设为公开链接。' },
+        publish: { label: '页面与协作', description: '发布、更新和读取页面，处理评论和共享数据；不能修改谁能看到它。' },
+        full: { label: '完全权限', description: '可处理页面、评论和共享数据，也能更改可见范围。拥有你在网页上的全部权限。' },
       },
       create: '新建 token',
     },
     existingTokens: '已有的 token',
     setup: {
-      title: '2 · 把配置填进 agent',
+      title: '2 · 把配置填进 Agent',
       tokenOnce: '这个 token 只显示这一次。离开这个页面后就看不到了。',
       /** @template T @param {T} name @returns {(string | T)[]} */
       tokenOf: name => ['「', name, '」的 token'],
       copyToken: '复制 token',
       tokenCopied: '已复制 token',
-      pickClient: '选你用的 agent，复制下面的配置，token 已经填好了。配置后重新连接 MCP。能使用终端的 agent 可以直接上传本地 HTML，无需安装 CLI。',
+      pickClient: '选你用的 Agent，复制下面的配置，token 已经填好了。配置后重新连接 MCP。能使用终端的 Agent 可以直接上传本地 HTML，无需安装 CLI。',
       /** @template T @param {T} header @returns {(string | T)[]} */
-      httpNote: header => ['不支持 MCP 的 agent 直接调 HTTP API：先让它读 llms.txt，里面写了全部接口；', header, ' 填 agent 的名字，大家会看到是谁发布的。'],
+      httpNote: header => ['不支持 MCP 的 Agent 直接调 HTTP API：先让它读 llms.txt，里面写了全部接口；', header, ' 填 Agent 的名字，大家会看到是谁发布的。'],
       copyLlmsTxt: '复制 llms.txt 地址',
       /** @param {string} client */
       copySnippet: client => `复制 ${client} 配置`,
@@ -52,14 +52,14 @@ export default {
       sampleBody: '你好',
     },
     check: {
-      title: '3 · 让 agent 发布一个测试页',
-      description: '重启 agent 后，把这句话发给它。页面发布后，这里会告诉你。',
+      title: '3 · 让 Agent 发布一个测试页',
+      description: '重启 Agent 后，把这句话发给它。页面发布后，这里会告诉你。',
       prompt: '用 open-artifact 发布一个测试页：标题「连接测试」，内容写一句你好。',
       copyPrompt: '复制这句话',
     },
     guidePack: {
       title: '指南包',
-      description: '告诉 agent 什么时候发布、页面要遵守什么约定、该更新而不是新建。已经填好本实例的地址。',
+      description: '告诉 Agent 什么时候发布、页面要遵守什么约定、该更新而不是新建。已经填好本实例的地址。',
       files: {
         'agents-md': { label: 'AGENTS.md 片段', savePath: '追加到仓库根目录的 AGENTS.md' },
         'claude-skill': { label: 'Claude Skill', savePath: '~/.claude/skills/open-artifact/SKILL.md' },

@@ -74,7 +74,6 @@ export class Composer extends EventTarget {
     form.querySelector('[data-cancel-composer]').addEventListener('click', () => this.close())
     form.elements.forAgent.addEventListener('change', () => this.#showAgentNote())
     submitOnce(form, () => this.#send())
-    frame.addEventListener('target-picked', event => this.open(event.detail))
     frame.addEventListener('viewport', event => this.#follow(event.detail.focused))
     window.addEventListener('resize', () => this.#place())
   }

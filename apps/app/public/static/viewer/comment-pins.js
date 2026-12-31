@@ -9,6 +9,20 @@ export class CommentPins {
   #list
   #isShowingLatest
   #tops = new Map()
+  #localAnchors = new Map()
+  #version = null
+
+  // Local corrections stay with one rendered version and never rewrite the author's evidence.
+  anchorOf(thread) {
+    return this.#version === this.#frame.version ? this.#localAnchors.get(thread.id) ?? thread.anchor : thread.anchor
+  }
+
+  relocate(threadId, anchor) {
+    if (this.#version !== this.#frame.version) this.#localAnchors.clear()
+    this.#version = this.#frame.version
+    this.#localAnchors.set(threadId, anchor)
+    this.render()
+  }
 
   constructor({ frame, threads, list, isShowingLatest }) {
     this.#frame = frame
@@ -23,7 +37,7 @@ export class CommentPins {
 
   render() {
     const shownThreads = this.#threads.all.filter(thread => this.#hasPin(thread))
-    this.#frame.showPins(shownThreads.map(thread => ({ commentId: thread.id, number: thread.number, anchor: thread.anchor, state: thread.pinState, active: thread.id === this.#list.activeId })))
+    this.#frame.showPins(shownThreads.map(thread => ({ commentId: thread.id, number: thread.number, anchor: this.anchorOf(thread), state: thread.pinState, active: thread.id === this.#list.activeId })))
   }
 
   #hasPin(thread) {

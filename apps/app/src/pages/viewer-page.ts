@@ -42,6 +42,10 @@ export interface ViewerModel {
   olderVersion: OlderVersion | null
   /** Absolute URL of the shown version's entry page, signed for this viewer. */
   artifactUrl: string
+  /** Signed-in viewer holds account-level access and may star this artifact. */
+  canStar?: boolean
+  /** Whether the signed-in viewer has starred this artifact. */
+  isStarred?: boolean
   usercontentOrigin: string
   now: number
 }
@@ -146,6 +150,7 @@ ${PageShell.jsonData('viewer-config', ViewerPage.#viewerConfig(model))}`
       usercontentOrigin: model.usercontentOrigin,
       visibility: summary.sharing.visibility,
       visibilityLabels: ArtifactLabels.visibilityLabels(model.m),
+      audience: ArtifactLabels.sharingBadge(model.m, summary.sharing, model.now),
       permissions: {
         canComment: permissions.canComment,
         canEdit: permissions.canEdit,
@@ -157,6 +162,8 @@ ${PageShell.jsonData('viewer-config', ViewerPage.#viewerConfig(model))}`
         canBrowseSharedData: permissions.canBrowseSharedData,
       },
       removalTakesDown: ViewerPage.#removalTakesDown(model),
+      canStar: Boolean(model.canStar),
+      isStarred: Boolean(model.isStarred),
       viewer: model.identity ? { userId: model.identity.userId, name: model.identity.name } : null,
     }
   }
@@ -191,6 +198,7 @@ ${PageShell.jsonData('viewer-config', ViewerPage.#viewerConfig(model))}`
     ${isVisitor && model.authorName ? html`<span class="viewer-bar__author">${model.m.viewer.bar.byAuthor(model.authorName)}</span>` : ''}
   </div>
   <div class="viewer-bar__end">
+    ${model.canStar ? ViewerPage.#starButton(model) : ''}
     ${isVisitor || permissions.canManageSharing ? '' : ViewerPage.#visibilityBadge(model)}
     ${permissions.canReadComments ? html`<span class="viewer-comment-group">${ViewerPage.#commentCountButton(model.m)}${permissions.canComment ? ViewerPage.#commentModeButton(model) : ''}</span>` : ''}
     ${permissions.canComment && !permissions.canReadComments ? ViewerPage.#commentModeButton(model) : ''}
@@ -260,6 +268,13 @@ ${PageShell.jsonData('viewer-config', ViewerPage.#viewerConfig(model))}`
   static #shareButton(model: ViewerModel): SafeHtml {
     const { visibility } = model.openedArtifact.summary.sharing
     return html`<button type="button" class="xxd-btn viewer-share-button" data-variant="primary" data-size="sm" data-visibility="${visibility}" data-tooltip="${ArtifactLabels.visibility(model.m, visibility)}" data-open-share><span class="viewer-visibility__dot" aria-hidden="true"></span>${model.m.viewer.bar.share}</button>`
+  }
+
+  static #starButton(model: ViewerModel): SafeHtml {
+    const isStarred = Boolean(model.isStarred)
+    const { star, unstar, starredShort, starShort } = model.m.viewer.bar
+    const label = isStarred ? unstar : star
+    return html`<button type="button" class="xxd-btn viewer-star-button" data-variant="ghost" data-size="sm" data-star-button aria-pressed="${String(isStarred)}" aria-label="${label}" data-tooltip="${label}">${PageShell.icon('Star', 16)}<span class="viewer-bar__label" data-star-label>${isStarred ? starredShort : starShort}</span></button>`
   }
 
   static #commentModeButton(model: ViewerModel): SafeHtml {
@@ -359,6 +374,7 @@ ${PageShell.jsonData('viewer-config', ViewerPage.#viewerConfig(model))}`
   <button type="button" class="viewer-drawer__handle" aria-label="${m.viewer.drawer.handle}" data-drawer-handle></button>
   <div class="viewer-drawer__head">
     <h2 class="viewer-drawer__title" id="viewer-drawer-title" tabindex="-1" data-drawer-title>${m.viewer.drawer.title}</h2>
+    ${model.openedArtifact.permissions.canComment && canReadComments ? html`<button type="button" class="xxd-btn" data-variant="ghost" data-size="sm" data-write-comment>${PageShell.icon('Plus', 14)}${m.viewer.drawer.write}</button>` : ''}
     <button type="button" class="xxd-btn" data-variant="ghost" data-icon-only data-size="sm" aria-label="${m.viewer.drawer.close}" data-close-drawer>${PageShell.icon('X')}</button>
   </div>
   ${canReadComments ? commentsView : ''}
@@ -409,9 +425,10 @@ ${PageShell.jsonData('viewer-config', ViewerPage.#viewerConfig(model))}`
     </div>
     <div class="xxd-dialog__body share-dialog__body" data-share-body><p class="viewer-drawer__status"><span class="xxd-spinner" aria-hidden="true"></span>${m.viewer.share.loading}</p></div>
     <div class="xxd-dialog__actions">
+      <span class="share-dialog__audience" data-share-audience></span>
       <span class="share-dialog__status" role="status" data-share-status></span>
       <button type="button" class="xxd-btn" data-variant="ghost" data-share-to-x>${PageShell.xLogo(14)}${m.viewer.share.toX}</button>
-      <button type="button" class="xxd-btn" data-copy-link data-copy-done="${m.viewer.share.linkCopied}">${PageShell.icon('Copy', 14)}${m.viewer.share.copyLink}</button>
+      <button type="button" class="xxd-btn" data-copy-link disabled data-copy-done="${m.viewer.share.linkCopied}">${PageShell.icon('Copy', 14)}${m.viewer.share.copyLink}</button>
       <button type="button" class="xxd-btn" data-variant="primary" data-close-share>${m.viewer.share.done}</button>
     </div>
   </form>

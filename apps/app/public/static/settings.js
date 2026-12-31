@@ -1,5 +1,5 @@
 import { avatarStyle } from './avatar.js'
-import { api, confirmArtifactRemoval, element, initialOf, m, readJsonData, removalText, removeArtifact, restoreArtifact, dateText, timeElement, userMessageOf } from './common.js'
+import { api, showBatchFailure, confirmArtifactRemoval, element, initialOf, m, readJsonData, removalText, removeArtifact, restoreArtifact, dateText, timeElement, userMessageOf } from './common.js'
 
 const settingsConfig = readJsonData('settings-config')
 const tokenText = m.client.settings.tokens
@@ -606,7 +606,8 @@ function wireContentAdministration() {
           await removeArtifact(artifactId)
           if (row) updateContentRow(row, { artifactId, title: checkbox.dataset.title ?? '', state: 'removed', takesDown })
           succeeded++
-        } catch {
+        } catch (error) {
+          showBatchFailure(checkbox, error)
           failed++
         }
       }
@@ -629,7 +630,8 @@ function wireContentAdministration() {
           await restoreArtifact(artifactId)
           if (row) updateContentRow(row, { artifactId, title: checkbox.dataset.title ?? '', state: 'active', takesDown: true })
           succeeded++
-        } catch {
+        } catch (error) {
+          showBatchFailure(checkbox, error)
           failed++
         }
       }

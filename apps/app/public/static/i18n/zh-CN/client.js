@@ -106,6 +106,12 @@ export default {
     templatePromptCopied: '已复制 Agent 提示词，直接发给你的 Agent 即可',
     templatePromptCopyFailed: '复制提示词失败，请重试。',
     /** @param {string} title */
+    starred: title => `已标星「${title}」`,
+    /** @param {string} title */
+    unstarred: title => `已取消星标「${title}」`,
+    /** @param {string} message */
+    starFailed: message => `星标没有保存：${message}`,
+    /** @param {string} title */
     renamed: title => `已重命名为「${title}」`,
     /** @param {string} message */
     renameFailed: message => `重命名失败：${message}`,
@@ -120,7 +126,7 @@ export default {
     /** @param {number} count */
     batchPurged: count => `已永久删除 ${count} 个页面`,
     /** @param {{ succeeded: number, failed: number }} p */
-    batchPartial: ({ succeeded, failed }) => `已完成 ${succeeded} 项，${failed} 项失败。`,
+    batchPartial: ({ succeeded, failed }) => `完成 ${succeeded} 项，失败 ${failed} 项。失败项已保留勾选，可重试。`,
   },
   login: {
     errors: {
@@ -155,7 +161,7 @@ export default {
   },
   settings: {
     tokens: {
-      scopes: { publish: '仅发布', full: '完全权限' },
+      scopes: { publish: '页面与协作', full: '完全权限' },
       states: { revoked: '已撤销', expired: '已过期', expiringSoon: '快要过期', active: '有效' },
       columns: { name: '名字', scope: '权限', lastUsed: '最近使用', expires: '到期', state: '状态' },
       neverUsed: '还没用过',
@@ -171,7 +177,7 @@ export default {
       deleteLabel: name => `删除「${name}」`,
       /** @param {string} name */
       revokeTitle: name => `撤销「${name}」？`,
-      revokeMessage: '用这个 token 的 agent 会立即失去访问权限。撤销后不能恢复，只能新建一个。',
+      revokeMessage: '用这个 token 的 Agent 会立即失去访问权限。撤销后不能恢复，只能新建一个。',
       /** @param {string} name */
       revoked: name => `已撤销「${name}」`,
       /** @param {string} message */
@@ -184,8 +190,8 @@ export default {
       createFailed: message => `新建失败：${message}`,
     },
     connection: {
-      waiting: '等 agent 连上…',
-      waitingForPage: 'agent 已经连上了，等它发布测试页…',
+      waiting: '等 Agent 连上…',
+      waitingForPage: 'Agent 已经连上了，等它发布测试页…',
       /** @param {{ agent: string, title: string }} p */
       connected: ({ agent, title }) => `连上了：${agent} 刚刚发布了「${title}」`,
       open: '打开',
@@ -204,7 +210,7 @@ export default {
       /** @param {number} count */
       batchRestored: count => `已恢复 ${count} 个页面`,
       /** @param {{ succeeded: number, failed: number }} p */
-      batchPartial: ({ succeeded, failed }) => `已完成 ${succeeded} 项，${failed} 项失败`,
+      batchPartial: ({ succeeded, failed }) => `完成 ${succeeded} 项，失败 ${failed} 项。失败项已保留勾选，可重试`,
       removedBadge: '已下架',
       deletedBadge: '已删除',
       activeBadge: '已恢复',

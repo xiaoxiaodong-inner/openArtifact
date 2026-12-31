@@ -2,8 +2,16 @@
 const artifacts = (/** @type {number} */ count) => `${count} ${count === 1 ? 'artifact' : 'artifacts'}`
 
 export default /** @satisfies {import('../messages').Messages['home']} */ ({
+  resetScope: 'This view clears incompatible filters',
+  across: 'Across workspaces',
+  expandSearch: 'Search this workspace',
+  pending: 'Pending',
+  filter: 'Filter',
+  pages: n => `${n.toLocaleString('en')} ${n === 1 ? 'page' : 'pages'}`,
+  filterPages: n => `Filter ${n.toLocaleString('en')} ${n === 1 ? 'page' : 'pages'}`,
   filters: {
     all: 'All',
+    starred: 'Starred',
     mine: 'Published by me',
     shared: 'Shared with me',
     removed: 'Recently deleted',
@@ -12,11 +20,12 @@ export default /** @satisfies {import('../messages').Messages['home']} */ ({
   },
   filterDescriptions: {
     all: 'Artifacts published by the people in this workspace and their agents.',
+    starred: 'Pages you starred, collected across workspaces and visible only to you.',
     mine: 'What you published, and what your agents published for you.',
     shared: 'Artifacts whose authors added you to the share list, whichever workspace they are in.',
     removed: 'Deleted artifacts are hidden from everyone. You can restore them for 30 days, then they\'re deleted for good; or delete one forever now to free its space at once.',
     waiting_for_me: 'Comments are waiting for your reply.',
-    waiting_for_my_agent: 'Comments for an agent are still open, waiting for your agent.',
+    waiting_for_my_agent: 'Open suggestions. Check each page for batch status.',
   },
   connectAgents: 'Connect agents',
   letAgentPublish: 'Publish with an agent',
@@ -68,6 +77,8 @@ export default /** @satisfies {import('../messages').Messages['home']} */ ({
     nextPage: 'Next',
   },
   cardActions: {
+    star: title => `Star “${title}”`,
+    unstar: title => `Unstar “${title}”`,
     copyLink: 'Copy link',
     rename: 'Rename',
     more: title => `More actions for “${title}”`,
@@ -89,7 +100,7 @@ export default /** @satisfies {import('../messages').Messages['home']} */ ({
     selected: ({ label, value }) => `${label}: ${value}`,
     resetAll: 'Reset filters',
     sort: 'Sort',
-    sorts: { updated: 'Recent', title: 'Title', comments: 'Most comments' },
+    sorts: { starred: 'Recently starred', updated: 'Recent', title: 'Title', comments: 'Most comments' },
     withCount: ({ label, count }) => `${label} (${count})`,
     clear: label => `Clear filter: ${label}`,
     viewLabel: 'View mode',
@@ -113,7 +124,7 @@ export default /** @satisfies {import('../messages').Messages['home']} */ ({
   fromWorkspace: workspace => `From the workspace “${workspace}”`,
   unresolvedComments: ({ count, forAgent }) => `${count} unresolved ${count === 1 ? 'comment' : 'comments'}${forAgent > 0 ? ` · ${forAgent} for an agent` : ''}`,
   empty: {
-    firstSteps: ['Give your agent a token under “Connect agents”', 'Have it publish a design doc, report or dashboard here', 'Comment right on the page and pick “For agent” to have it make the change'],
+    firstSteps: ['Give your agent a token under “Connect agents”', 'Have it publish a design doc, report or dashboard here', 'Mark comments as suggestions and submit a batch for revision'],
     searchTitle: search => `Nothing found for “${search}”`,
     searchText: 'Search looks at titles, authors\' names and the agent that published each artifact.',
     clearSearch: 'Clear search',
@@ -123,11 +134,12 @@ export default /** @satisfies {import('../messages').Messages['home']} */ ({
     inviteMembers: 'Invite members',
     filters: {
       all: { title: 'No artifacts yet', text: 'Connect your agent under “Connect agents”, then have it publish design docs, reports or dashboards here.' },
+      starred: { title: 'No starred pages yet', text: 'Click the star on any card, list row, or viewer bar to keep important pages one click away.' },
       mine: { title: 'You haven\'t published an artifact yet', text: 'Connect your agent and have it publish pages here.' },
       shared: { title: 'Nothing has been shared with you yet', text: 'Artifacts show up here once their authors add you in the share settings.' },
       removed: { title: 'Nothing to restore', text: 'Artifacts you delete stay here for 30 days.' },
       waiting_for_me: { title: 'No comments waiting for your reply', text: 'Comments on your artifacts, and replies to your comments, show up here.' },
-      waiting_for_my_agent: { title: 'No comments for an agent', text: 'When someone picks “For agent” on a comment, your agent sees the work here.' },
+      waiting_for_my_agent: { title: 'No comments for an agent', text: 'Comments marked as suggestions appear here. Submit a batch to request a revision.' },
     },
   },
 })

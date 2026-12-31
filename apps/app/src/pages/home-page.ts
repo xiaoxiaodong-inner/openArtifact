@@ -7,12 +7,12 @@ import { formatBytes } from './format-bytes.ts'
 import { html, SafeHtml } from './html.ts'
 import { type IconName, PageShell } from './page-shell.ts'
 
-const ARTIFACT_FILTERS = ['all', 'mine', 'shared', 'removed'] as const
+const ARTIFACT_FILTERS = ['all', 'starred', 'mine', 'shared', 'removed'] as const
 const WAITING_FILTERS = ['waiting_for_me', 'waiting_for_my_agent'] as const
 export const HOME_FILTERS = [...ARTIFACT_FILTERS, ...WAITING_FILTERS] as const
 export type HomeFilter = (typeof HOME_FILTERS)[number]
 
-export const HOME_SORTS = ['updated', 'title', 'comments'] as const
+export const HOME_SORTS = ['starred', 'updated', 'title', 'comments'] as const
 export type HomeSort = (typeof HOME_SORTS)[number]
 export const HOME_VIEWS = ['grid', 'list'] as const
 export type HomeView = (typeof HOME_VIEWS)[number]
@@ -44,8 +44,8 @@ export interface HomeListingPage {
 
 /**
  * The artifacts the home page shows for one query, and the counts its side navigation needs. 最近删除 holds the
- * removed artifacts the person may restore; 与我共享 follows the person, holding what was granted to them in any
- * workspace; every other filter holds the current workspace's artifacts they can view.
+ * removed artifacts the person may restore; 与我共享 and 星标 follow the person across workspaces; every other filter
+ * holds the current workspace's artifacts they can view.
  */
 export class HomeListing {
   readonly #visibleArtifacts: OpenedArtifact[]
@@ -53,14 +53,28 @@ export class HomeListing {
   readonly #identity: Identity
   readonly #openThreadsByArtifact: Map<string, CommentThread[]>
   readonly #sharedArtifacts: OpenedArtifact[]
+  readonly #starredArtifacts: OpenedArtifact[]
+  readonly #starredIds: Set<string>
 
-  constructor(workspaceArtifacts: OpenedArtifact[], identity: Identity, openThreads: CommentThread[], sharedArtifacts: OpenedArtifact[]) {
+  constructor(
+    workspaceArtifacts: OpenedArtifact[],
+    identity: Identity,
+    openThreads: CommentThread[],
+    sharedArtifacts: OpenedArtifact[],
+    starredArtifacts: { artifact: OpenedArtifact; starredAt: number }[] = [],
+  ) {
     this.#visibleArtifacts = workspaceArtifacts.filter(openedArtifact => openedArtifact.permissions.canView)
     this.#restorableArtifacts = workspaceArtifacts.filter(openedArtifact => openedArtifact.permissions.canRestore)
     this.#identity = identity
     this.#openThreadsByArtifact = new Map()
     for (const thread of openThreads) this.#openThreadsByArtifact.set(thread.root.artifactId, [...this.#openThreadsOf(thread.root.artifactId), thread])
     this.#sharedArtifacts = sharedArtifacts
+    this.#starredArtifacts = starredArtifacts.map(entry => entry.artifact)
+    this.#starredIds = new Set(this.#starredArtifacts.map(({ summary }) => summary.artifactId))
+  }
+
+  isStarred(artifactId: string): boolean {
+    return this.#starredIds.has(artifactId)
   }
 
   unresolvedCount(artifactId: string): number {
@@ -82,7 +96,10 @@ export class HomeListing {
 
   /** Everyone named on the page: authors, and who removed what. */
   peopleIds(): (string | null)[] {
-    return [...this.#visibleArtifacts, ...this.#restorableArtifacts, ...this.#sharedArtifacts].flatMap(({ summary }) => [summary.authorId, summary.removal?.removedBy ?? null])
+    return [...this.#visibleArtifacts, ...this.#restorableArtifacts, ...this.#sharedArtifacts, ...this.#starredArtifacts].flatMap(({ summary }) => [
+      summary.authorId,
+      summary.removal?.removedBy ?? null,
+    ])
   }
 
   /** Counts per publishing source within the active sidebar filter. */
@@ -136,8 +153,10 @@ export class HomeListing {
       return matchesAuthor && matchesAgent && matchesVisibility && matchesSearch
     })
     switch (query.sort) {
-      case 'updated':
+      case 'starred':
         return matches
+      case 'updated':
+        return query.filter === 'starred' ? [...matches].sort((left, right) => right.summary.updatedAt - left.summary.updatedAt) : matches
       case 'title':
         return [...matches].sort((left, right) => left.summary.title.localeCompare(right.summary.title, m.meta.lang))
       case 'comments':
@@ -162,10 +181,12 @@ export class HomeListing {
     return this.#artifactsFor(filter).filter(openedArtifact => this.#matchesFilter(openedArtifact, filter))
   }
 
-  /** The workspaces of shared artifacts outside the current one, whose cards name where they come from. */
+  /** The workspaces of shared or starred artifacts outside the current one, whose cards name where they come from. */
   otherWorkspaceIds(): string[] {
     const currentWorkspaceId = this.#identity.membership.workspace.workspaceId
-    return [...new Set(this.#sharedArtifacts.map(({ summary }) => summary.workspaceId))].filter(workspaceId => workspaceId !== currentWorkspaceId)
+    return [...new Set([...this.#sharedArtifacts, ...this.#starredArtifacts].map(({ summary }) => summary.workspaceId))].filter(
+      workspaceId => workspaceId !== currentWorkspaceId,
+    )
   }
 
   #artifactsFor(filter: HomeFilter): OpenedArtifact[] {
@@ -174,6 +195,8 @@ export class HomeListing {
         return this.#restorableArtifacts
       case 'shared':
         return this.#sharedArtifacts
+      case 'starred':
+        return this.#starredArtifacts
       default:
         return this.#visibleArtifacts
     }
@@ -182,6 +205,8 @@ export class HomeListing {
   #matchesFilter(openedArtifact: OpenedArtifact, filter: HomeFilter): boolean {
     switch (filter) {
       case 'all':
+        return true
+      case 'starred':
         return true
       case 'mine':
         return openedArtifact.summary.authorId === this.#identity.userId
@@ -229,6 +254,7 @@ export interface HomeModel {
 
 const FILTER_ICONS: Record<HomeFilter, IconName> = {
   all: 'LayoutGrid',
+  starred: 'Star',
   mine: 'UserRound',
   shared: 'Users',
   removed: 'Trash2',
@@ -334,9 +360,10 @@ ${PageShell.jsonData('home-config', { justRemoved: HomePage.#justRemovedJson(mod
     const { m, query, page } = model
     const isNarrowed = query.author !== null || query.agent !== null || query.visibility !== null || query.search.trim() !== ''
     const hasCards = page.total > 0
+    const scope = query.filter === 'shared' || query.filter === 'starred' ? m.home.across : model.identity.membership.workspace.name
     return html`${model.identity.hasChosenName || !hasCards ? '' : HomePage.#nameNudge(m, model.identity)}<header class="xxd-page-header home-header">
   <div class="xxd-page-header__row">
-    <h1 class="xxd-page-header__title">${query.search.trim() !== '' ? m.home.headingSearch : query.filter === 'all' ? m.home.headingAll : m.home.filters[query.filter]}${hasCards && query.search.trim() === '' ? html`<span class="home-count">${String(page.total)}</span>` : ''}</h1>
+    <h1 class="xxd-page-header__title">${query.search.trim() !== '' ? m.home.headingSearch : query.filter === 'all' ? m.home.headingAll : m.home.filters[query.filter]}<span class="home-scope">${scope}${query.search.trim() === '' ? html` · <span class="home-count" data-total="${page.total}">${m.home.pages(page.total)}</span>` : ''}</span></h1>
     <div class="xxd-page-header__actions">
       <button type="button" class="xxd-btn" data-size="sm" data-open-templates>${PageShell.icon('Columns2', 14)}<span>${m.home.templates.button}</span></button>
     </div>
@@ -356,6 +383,7 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
     const { m, query, listing, authorNames } = model
     const tools = m.home.toolbar
     const pathWith = (change: Partial<HomeQuery>) => HomePage.#homePath({ ...query, from: 0, ...change })
+    const compactFilters: SafeHtml[] = []
     const filterPill = (
       id: string,
       label: string,
@@ -367,6 +395,7 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
       const menuId = `home-filter-${id}`
       const menuItems = html`<a class="xxd-menu__item home-pill__item" role="menuitemradio" aria-checked="${String(selectedLabel === null)}" href="${clearPath}"><span>${allLabel}</span></a>
         ${items.map(item => html`<a class="xxd-menu__item home-pill__item" role="menuitemradio" aria-checked="${String(item.selected)}" href="${item.path}"><span>${item.label}</span><span class="home-pill__count">${String(item.count)}</span></a>`)}`
+      compactFilters.push(html`<div class="xxd-menu__label">${label}</div>${menuItems}`)
       const trigger =
         selectedLabel !== null
           ? html`<span class="home-pill home-pill--active" data-filter-pill="${id}"><button type="button" class="home-pill__trigger" data-xxd-menu="${menuId}">${tools.selected({ label, value: selectedLabel })}</button><a class="home-pill__clear" href="${clearPath}" aria-label="${tools.clear(selectedLabel)}">${PageShell.icon('X', 14)}</a></span>`
@@ -421,17 +450,21 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
           )
         : ''
 
+    const count = [query.author, query.agent, query.visibility].filter(value => value !== null).length
+    const localSearch = m.home.filterPages(listing.countFor(query.filter))
     const hasActiveFilter = query.author !== null || query.agent !== null || query.visibility !== null || query.search.trim() !== ''
     const resetLink = hasActiveFilter
       ? html`<a class="home-toolbar__reset" href="${pathWith({ author: null, agent: null, visibility: null, search: '' })}">${tools.resetAll}</a>`
       : ''
 
-    const sortOptions = HOME_SORTS.map(sortBy => html`<option value="${pathWith({ sort: sortBy })}" ${query.sort === sortBy ? new SafeHtml('selected') : ''}>${tools.sorts[sortBy]}</option>`)
+    const availableSorts = query.filter === 'starred' ? HOME_SORTS : HOME_SORTS.filter(sortBy => sortBy !== 'starred')
+    const defaultSort: HomeSort = query.filter === 'starred' ? 'starred' : 'updated'
+    const sortOptions = availableSorts.map(sortBy => html`<option value="${pathWith({ sort: sortBy })}" ${query.sort === sortBy ? new SafeHtml('selected') : ''}>${tools.sorts[sortBy]}</option>`)
     const sort = html`<label class="xxd-select home-toolbar__sort" data-size="sm" data-variant="bare"><span class="xxd-sr-only">${tools.sort}</span><select data-navigate data-toolbar="sort">${sortOptions}</select></label>`
 
     const viewSwitch = html`<div class="home-view-switch" role="group" aria-label="${tools.viewLabel}">
-      <a class="home-view-switch__btn" href="${pathWith({ view: 'grid' })}" ${query.view === 'grid' ? html`aria-current="true"` : ''} data-view-choice="grid" title="${tools.views.grid}">${PageShell.icon('LayoutGrid', 14)}<span>${tools.views.grid}</span></a>
-      <a class="home-view-switch__btn" href="${pathWith({ view: 'list' })}" ${query.view === 'list' ? html`aria-current="true"` : ''} data-view-choice="list" title="${tools.views.list}">${PageShell.icon('List', 14)}<span>${tools.views.list}</span></a>
+      <a class="home-view-switch__btn" href="${pathWith({ view: 'grid' })}" ${query.view === 'grid' ? html`aria-current="true"` : ''} data-view-choice="grid" title="${tools.views.grid}" aria-label="${tools.views.grid}">${PageShell.icon('LayoutGrid', 14)}<span>${tools.views.grid}</span></a>
+      <a class="home-view-switch__btn" href="${pathWith({ view: 'list' })}" ${query.view === 'list' ? html`aria-current="true"` : ''} data-view-choice="list" title="${tools.views.list}" aria-label="${tools.views.list}">${PageShell.icon('List', 14)}<span>${tools.views.list}</span></a>
     </div>`
 
     return html`<div class="home-toolbar" role="group" aria-label="${tools.label}">
@@ -440,13 +473,14 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
     ${query.author !== null ? html`<input type="hidden" name="author" value="${query.author}">` : ''}
     ${query.agent !== null ? html`<input type="hidden" name="agent" value="${query.agent}">` : ''}
     ${query.visibility !== null ? html`<input type="hidden" name="visibility" value="${query.visibility}">` : ''}
-    ${query.sort !== 'updated' ? html`<input type="hidden" name="sort" value="${query.sort}">` : ''}
+    ${query.sort !== defaultSort ? html`<input type="hidden" name="sort" value="${query.sort}">` : ''}
     ${query.view !== 'grid' ? html`<input type="hidden" name="view" value="${query.view}">` : ''}
-    ${PageShell.icon('Search', 14)}
-    <input class="home-toolbar__search-input" type="search" name="q" value="${query.search}" placeholder="${tools.searchPlaceholder}" aria-label="${tools.searchPlaceholder}">
+    ${PageShell.icon('Funnel', 14)}
+    <input class="home-toolbar__search-input" type="search" name="q" value="${query.search}" placeholder="${localSearch}" aria-label="${localSearch}">
     ${query.search.trim() !== '' ? html`<a class="home-toolbar__search-clear" href="${pathWith({ search: '' })}" aria-label="${tools.clearSearch}">${PageShell.icon('X', 14)}</a>` : ''}
   </form>
-  <div class="home-toolbar__pills">${authorPill}${sourcePill}${visibilityPill}${resetLink}</div>
+  ${compactFilters.length ? html`<button type="button" class="home-pill home-compact" data-xxd-menu="home-filters" aria-label="${tools.label}">${PageShell.icon('Funnel', 14)}<span>${m.home.filter}</span>${count || ''}</button><div class="xxd-menu home-pill__menu" id="home-filters" role="menu" popover>${compactFilters}</div>` : ''}
+  <div class="home-toolbar__pills" data-active="${String(count > 0)}">${authorPill}${sourcePill}${visibilityPill}${resetLink}</div>
   <div class="home-toolbar__end">${sort}${viewSwitch}</div>
 </div>`
   }
@@ -459,7 +493,7 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
   static #resultLine(m: Messages, shownCount: number, query: HomeQuery): SafeHtml {
     const searchText = query.search.trim()
     const line = searchText === '' ? m.home.resultCount(shownCount) : m.home.searchResultCount({ search: searchText, count: shownCount })
-    return html`<p class="xxd-text home-result-line" data-variant="secondary" role="status">${line}</p>`
+    return html`<p class="xxd-text home-result-line" data-variant="secondary" data-result-count="${String(shownCount)}" role="status">${line}</p>`
   }
 
   // Removed artifacts have no page to open; the workbench offers search, pagination, per-item size, and batch restore/purge.
@@ -550,11 +584,12 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
   /** The home address of a query; whatever is at its default stays out of the address. */
   static #homePath(query: HomeQuery): string {
     const searchParams = new URLSearchParams()
+    const defaultSort: HomeSort = query.filter === 'starred' ? 'starred' : 'updated'
     if (query.filter !== 'all') searchParams.set('filter', query.filter)
     if (query.author !== null) searchParams.set('author', query.author)
     if (query.agent !== null) searchParams.set('agent', query.agent)
     if (query.visibility !== null) searchParams.set('visibility', query.visibility)
-    if (query.sort !== 'updated') searchParams.set('sort', query.sort)
+    if (query.sort !== defaultSort) searchParams.set('sort', query.sort)
     if (query.search.trim() !== '') searchParams.set('q', query.search.trim())
     if (query.view !== 'grid') searchParams.set('view', query.view)
     if (query.from > 0) searchParams.set('from', String(query.from))
@@ -564,17 +599,36 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
 
   static #sidebar(model: HomeModel): SafeHtml {
     const { m } = model
-    const filterLink = (filter: HomeFilter) => {
+    // Desktop and compact navigation share the same counts.
+    const counts = new Map(HOME_FILTERS.map(filter => [filter, model.listing.countFor(filter)]))
+    const filterLink = (filter: HomeFilter, inMenu = false) => {
       const isCurrent = model.query.filter === filter
-      const count = model.listing.countFor(filter)
+      const count = counts.get(filter) ?? 0
       const somethingWaits = WAITING_FILTERS.some(waitingFilter => waitingFilter === filter) && count > 0
-      // Switching views clears narrowed filters and search text so the person never gets trapped in a stale query.
-      return html`<a class="xxd-sidebar__item" ${filter === 'removed' ? html`data-removed-count` : ''} href="${HomePage.#homePath({ ...model.query, filter, author: null, agent: null, visibility: null, search: '', from: 0 })}" ${isCurrent ? html`aria-current="page"` : ''}>${PageShell.icon(FILTER_ICONS[filter], 18)}<span>${m.home.filters[filter]}</span><span class="xxd-badge" ${somethingWaits ? html`data-tone="warning"` : ''} title="${m.home.sidebar.countTitle(count)}">${count > 0 ? count : ''}</span></a>`
+      const defaultSort: HomeSort = filter === 'starred' ? 'starred' : 'updated'
+      const countMarker = filter === 'removed' ? html`data-removed-count` : filter === 'starred' ? html`data-starred-count` : ''
+      const q = model.query
+      const trash = filter !== q.filter && (filter === 'removed' || q.filter === 'removed')
+      const author = trash || filter === 'mine' ? null : q.author
+      const clears = (q.author !== author) || (trash && (q.agent || q.visibility || q.search))
+      const sort = q.sort === 'title' || q.sort === 'comments' ? q.sort : defaultSort
+      const href = HomePage.#homePath({ ...q, filter, sort, author, agent: trash ? null : q.agent, visibility: trash ? null : q.visibility, search: trash ? '' : q.search, from: 0 })
+      return html`<a class="${inMenu ? 'xxd-menu__item' : 'xxd-sidebar__item'}" ${inMenu ? html`role="menuitem"` : ''} ${countMarker} href="${href}" ${clears ? html`title="${m.home.resetScope}" data-resets-scope` : ''} ${isCurrent ? html`aria-current="page"` : ''}>${PageShell.icon(FILTER_ICONS[filter], 18)}<span>${m.home.filters[filter]}</span><span class="xxd-badge" ${somethingWaits ? html`data-tone="warning"` : ''} title="${m.home.sidebar.countTitle(count)}">${count > 0 ? count : ''}</span></a>`
     }
+    const current = model.query.filter
+    const waiting = WAITING_FILTERS.some(filter => filter === current)
+    const pending = WAITING_FILTERS.reduce((total, filter) => total + (counts.get(filter) ?? 0), 0)
+    const menu = (id: string, label: string, filters: readonly HomeFilter[], badge = 0) => html`<button class="xxd-btn" type="button" data-variant="ghost" data-xxd-menu="${id}"><span>${label}</span>${badge ? html`<b>${badge}</b>` : ''}${PageShell.icon('ChevronDown', 14)}</button>
+      <div class="xxd-menu" role="menu" id="${id}" popover>${filters.map(filter => filterLink(filter, true))}</div>`
     return html`<nav class="xxd-sidebar app-sidebar home-sidebar" aria-label="${m.home.sidebar.filter}"><div class="xxd-sidebar__body">
+  <div class="home-nav">
+    ${menu('home-views', m.home.filters[waiting || current === 'starred' ? 'all' : current], ARTIFACT_FILTERS.filter(filter => filter !== 'starred'))}
+    ${filterLink('starred')}
+    ${menu('home-pending', waiting ? m.home.filters[current] : m.home.pending, WAITING_FILTERS, pending)}
+  </div>
   <div class="home-sidebar__filter-row">
-    <div class="xxd-sidebar__group"><div class="xxd-sidebar__label">${m.home.sidebar.filter}</div>${ARTIFACT_FILTERS.map(filterLink)}</div>
-    <div class="xxd-sidebar__group"><div class="xxd-sidebar__label">${m.home.sidebar.waiting}</div>${WAITING_FILTERS.map(filterLink)}</div>
+    <div class="xxd-sidebar__group"><div class="xxd-sidebar__label">${m.home.sidebar.filter}</div>${ARTIFACT_FILTERS.map(filter => filterLink(filter))}</div>
+    <div class="xxd-sidebar__group"><div class="xxd-sidebar__label">${m.home.sidebar.waiting}</div>${WAITING_FILTERS.map(filter => filterLink(filter))}</div>
   </div>
 </div></nav>`
   }
@@ -604,7 +658,8 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
       const visibility = summary.sharing.visibility
       const otherWorkspace = model.workspaceNames.get(summary.workspaceId)
       const commentsText = m.home.unresolvedComments({ count: unresolvedCount, forAgent: forAgentCount })
-      return html`<tr data-artifact-card="${summary.artifactId}" data-artifact-title="${summary.title}">
+      const isStarred = model.listing.isStarred(summary.artifactId)
+      return html`<tr data-artifact-card="${summary.artifactId}" data-artifact-title="${summary.title}" ${isStarred ? new SafeHtml('data-starred') : ''}>
     <td class="artifact-list__title-cell">
       <a class="xxd-link artifact-list__title" data-artifact-link href="${ArtifactPath.of(summary)}" title="${summary.title}">${summary.title}</a>
       ${summary.summary ? html`<span class="xxd-text artifact-list__summary" data-variant="caption">${summary.summary}</span>` : ''}
@@ -634,15 +689,23 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
     const menuId = `artifact-actions-${surface}-${summary.artifactId}`
     const takesDown = ArtifactRemoval.isTakedown(identity.userId, summary.authorId)
     const hasMenu = permissions.canRename || permissions.canRemove
-    const copyButton = html`<button type="button" class="${surface === 'card' ? 'artifact-card__action-btn artifact-card__action-copy' : 'xxd-btn'}" ${surface === 'list' ? html`data-variant="ghost" data-icon-only data-size="xs"` : ''} data-copy-artifact-url="${fullUrl}" aria-label="${actions.copyLink}" title="${actions.copyLink}">${PageShell.icon('Copy', 14)}</button>`
+    const isStarred = model.listing.isStarred(summary.artifactId)
+    const starLabel = isStarred ? actions.unstar(summary.title) : actions.star(summary.title)
+    const starButton = html`<button type="button" class="${surface === 'card' ? 'artifact-card__action-btn artifact-card__action-star' : 'xxd-btn artifact-list__star-btn'}" ${surface === 'list' ? html`data-variant="ghost" data-icon-only data-size="xs"` : ''} data-star-artifact="${summary.artifactId}" data-title="${summary.title}" aria-pressed="${String(isStarred)}" aria-label="${starLabel}" title="${starLabel}">${PageShell.icon('Star', 14)}</button>`
+    const audience = ArtifactLabels.sharingBadge(m, summary.sharing, model.now)
+    const copyButton = html`<button type="button" class="${surface === 'card' ? 'artifact-card__action-btn artifact-card__action-copy' : 'xxd-btn'}" ${surface === 'list' ? html`data-variant="ghost" data-icon-only data-size="xs"` : ''} data-copy-artifact-url="${fullUrl}" data-audience="${audience}" aria-label="${actions.copyLink} · ${audience}" title="${actions.copyLink} · ${audience}">${PageShell.icon('Copy', 14)}</button>`
     if (!hasMenu) {
-      return surface === 'card' ? html`<div class="artifact-card__actions" data-single-action>${copyButton}</div>` : copyButton
+      return surface === 'card'
+        ? html`<div class="artifact-card__actions" data-single-action>${starButton}${copyButton}</div>`
+        : html`<span class="xxd-cluster artifact-list__action-group">${starButton}${copyButton}</span>`
     }
-    const menuItems = html`<button type="button" class="xxd-menu__item" role="menuitem" data-copy-artifact-url="${fullUrl}">${PageShell.icon('Copy', 14)}<span>${actions.copyLink}</span></button>
+    const menuItems = html`<button type="button" class="xxd-menu__item" role="menuitem" data-copy-artifact-url="${fullUrl}" data-audience="${audience}">${PageShell.icon('Copy', 14)}<span>${actions.copyLink} · ${audience}</span></button>
       ${permissions.canRename ? html`<button type="button" class="xxd-menu__item" role="menuitem" data-rename-artifact="${summary.artifactId}" data-title="${summary.title}">${PageShell.icon('Pen', 14)}<span>${actions.rename}</span></button>` : ''}
       ${permissions.canRemove ? html`<button type="button" class="xxd-menu__item" role="menuitem" data-tone="danger" data-remove-artifact="${summary.artifactId}" data-title="${summary.title}" ${takesDown ? new SafeHtml('data-takes-down') : ''}>${PageShell.icon('Trash2', 14)}<span>${ArtifactLabels.removal(m, takesDown)}</span></button>` : ''}`
     const moreButton = html`<button type="button" class="${surface === 'card' ? 'artifact-card__action-btn artifact-card__action-more' : 'xxd-btn'}" ${surface === 'list' ? html`data-variant="ghost" data-icon-only data-size="xs"` : ''} data-xxd-menu="${menuId}" aria-label="${actions.more(summary.title)}" title="${actions.more(summary.title)}">${PageShell.icon('Ellipsis', 14)}</button><div class="xxd-menu" id="${menuId}" role="menu" popover>${menuItems}</div>`
-    return surface === 'card' ? html`<div class="artifact-card__actions">${copyButton}${moreButton}</div>` : html`<span class="xxd-cluster artifact-list__action-group">${copyButton}${moreButton}</span>`
+    return surface === 'card'
+      ? html`<div class="artifact-card__actions">${starButton}${copyButton}${moreButton}</div>`
+      : html`<span class="xxd-cluster artifact-list__action-group">${starButton}${copyButton}${moreButton}</span>`
   }
 
   static #card(openedArtifact: OpenedArtifact, model: HomeModel): SafeHtml {
@@ -663,8 +726,9 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
     const coverUrl = model.coverUrls?.get(summary.artifactId)
     const previewUrl = coverUrl ? undefined : model.previewUrls.get(summary.artifactId)
     const coverImage = coverUrl ? html`<img class="artifact-cover__preview artifact-cover__image" src="${coverUrl}" loading="lazy" decoding="async" alt="">` : ''
+    const isStarred = model.listing.isStarred(summary.artifactId)
     // Static `_cover.*` files render as zero-iframe <img>; otherwise PreviewPool mounts/recycles iframes via data-preview-src.
-    return html`<article class="xxd-card artifact-card" data-artifact-card="${summary.artifactId}" data-artifact-title="${summary.title}">
+    return html`<article class="xxd-card artifact-card" data-artifact-card="${summary.artifactId}" data-artifact-title="${summary.title}" ${isStarred ? new SafeHtml('data-starred') : ''}>
   <a class="artifact-card__link" data-artifact-link href="${ArtifactPath.of(summary)}">
     <div class="xxd-card__media artifact-cover"${previewUrl ? html` data-preview-src="${previewUrl}"` : ''}>
       <span class="artifact-cover__sketch" aria-hidden="true"><span class="artifact-cover__title"></span><span class="artifact-cover__line"></span><span class="artifact-cover__line"></span>
@@ -676,9 +740,8 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
     <div class="xxd-card__body">
       <div class="artifact-card__head">
         <p class="xxd-card__title artifact-card__title" title="${summary.title}">${summary.title}</p>
-        <span class="artifact-card__when">${summary.version > 1 ? html`<span class="xxd-mono">v${summary.version}</span>` : ''}${PageShell.relativeTime(m, summary.updatedAt, model.now)}</span>
       </div>
-      <p class="xxd-card__meta artifact-meta" title="${publishedBy}">${PageShell.avatar(authorName, { size: 'sm' })}<span class="artifact-meta__who">${authorName}</span>${summary.publishedVia ? html`<span class="artifact-meta__agent">${PageShell.agentMark(summary.publishedVia)}${summary.publishedVia}</span>` : ''}</p>
+      <p class="xxd-card__meta artifact-meta" title="${publishedBy}">${PageShell.avatar(authorName, { size: 'sm' })}<span class="artifact-meta__who">${authorName}</span>${summary.publishedVia ? html`<span class="artifact-meta__agent">${PageShell.agentMark(summary.publishedVia)}${summary.publishedVia}</span>` : ''}<span class="artifact-card__when">${summary.version > 1 ? html`<span class="xxd-mono">v${summary.version}</span>` : ''}${PageShell.relativeTime(m, summary.updatedAt, model.now)}</span></p>
     </div>
   </a>
   ${HomePage.#quickActions(openedArtifact, model, 'card')}
@@ -690,7 +753,10 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
     const { empty } = m.home
     const searchText = query.search.trim()
     if (searchText !== '') {
-      return { icon: 'SearchX', title: empty.searchTitle(searchText), text: empty.searchText, actions: [{ label: empty.clearSearch, href: HomePage.#homePath({ ...query, search: '' }), primary: false }] }
+      return { icon: 'SearchX', title: empty.searchTitle(searchText), text: empty.searchText, actions: [
+        { label: empty.clearSearch, href: HomePage.#homePath({ ...query, search: '', from: 0 }), primary: false },
+        ...((query.filter !== 'all' || query.author || query.agent || query.visibility) ? [{ label: m.home.expandSearch, href: HomePage.#homePath({ ...query, filter: 'all', author: null, agent: null, visibility: null, sort: 'updated', from: 0 }), primary: true }] : []),
+      ] }
     }
     if (query.author !== null || query.agent !== null || query.visibility !== null) {
       return { icon: 'SearchX', title: empty.narrowedTitle, text: '', actions: [{ label: empty.viewAll, href: HomePage.#homePath({ ...query, author: null, agent: null, visibility: null, from: 0 }), primary: false }] }
@@ -701,6 +767,8 @@ ${hasCards ? (query.view === 'list' ? HomePage.#list(model) : HomePage.#grid(mod
     switch (query.filter) {
       case 'all':
         return { icon: 'Inbox', ...empty.filters.all, actions: [connectAgent, ...inviteMembers], steps: empty.firstSteps }
+      case 'starred':
+        return { icon: 'Star', ...empty.filters.starred, actions: [{ label: empty.viewAll, href: '/', primary: false }] }
       case 'mine':
         return { icon: 'UserRound', ...empty.filters.mine, actions: [connectAgent] }
       case 'shared':

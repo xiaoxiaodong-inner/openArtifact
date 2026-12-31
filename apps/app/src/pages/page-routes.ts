@@ -121,12 +121,13 @@ export class PageRoutes {
     const identity = await this.#context.identity()
     if (!identity) return this.#redirectToLogin(request)
     const searchParams = new URL(request.url).searchParams
-    const [workspaceArtifacts, openThreadComments, sharedArtifacts] = await Promise.all([
+    const [workspaceArtifacts, openThreadComments, sharedArtifacts, starredArtifacts] = await Promise.all([
       this.#context.gate.listWorkspace(identity),
       this.#context.repositories.comments.listInOpenThreads(identity.membership.workspace.workspaceId),
       this.#context.gate.listSharedWith(identity),
+      this.#context.gate.listStarred(identity),
     ])
-    const listing = new HomeListing(workspaceArtifacts, identity, CommentThread.allOf(openThreadComments), sharedArtifacts)
+    const listing = new HomeListing(workspaceArtifacts, identity, CommentThread.allOf(openThreadComments), sharedArtifacts, starredArtifacts)
     const [workspaceNames, deletedWorkspaces] = await Promise.all([
       this.#workspaceNames(listing.otherWorkspaceIds()),
       this.#context.repositories.workspaces.listRestorable(identity.userId, WorkspaceDeletion.purgeCutoff(Date.now())),
@@ -170,12 +171,16 @@ export class PageRoutes {
     const requestedAuthor = requested('author')
     const requestedView = requested('view')
     const view: HomeView = HOME_VIEWS.find(candidate => candidate === requestedView) ?? HOME_VIEWS.find(candidate => candidate === savedView) ?? 'grid'
+    const filter = HOME_FILTERS.find(candidate => candidate === requested('filter')) ?? 'all'
+    const defaultSort = filter === 'starred' ? 'starred' : 'updated'
+    const requestedSort = requested('sort')
+    const allowedSort = requestedSort === 'starred' && filter !== 'starred' ? null : HOME_SORTS.find(candidate => candidate === requestedSort) ?? null
     return {
-      filter: HOME_FILTERS.find(filter => filter === requested('filter')) ?? 'all',
+      filter,
       author: requestedAuthor !== null && requestedAuthor !== '' ? requestedAuthor : null,
       agent: requested('agent'),
       visibility: HOME_VISIBILITIES.find(visibility => visibility === requested('visibility')) ?? null,
-      sort: HOME_SORTS.find(sort => sort === requested('sort')) ?? 'updated',
+      sort: allowedSort ?? defaultSort,
       search: requested('q') ?? '',
       view,
       from: Number.isSafeInteger(from) && from > 0 ? from : 0,
@@ -260,7 +265,11 @@ export class PageRoutes {
     const showsOlderVersion = shownVersion !== openedArtifact.summary.version
     if (showsOlderVersion && !openedArtifact.permissions.canSeeVersions) return identity ? MessagePages.notFound(await this.#context.messages(), null) : this.#redirectToLogin(request)
     const now = Date.now()
-    const authorNames = await this.#context.people.namesOf([openedArtifact.summary.authorId])
+    const canStar = ArtifactGate.canStar(openedArtifact, identity)
+    const [authorNames, existingStar] = await Promise.all([
+      this.#context.people.namesOf([openedArtifact.summary.authorId]),
+      canStar && identity ? this.#context.repositories.artifactStars.findStar(identity.userId, artifactId) : Promise.resolve(null),
+    ])
     const authorName = authorNames.get(openedArtifact.summary.authorId) ?? ''
     return {
       m: await this.#context.messages(),
@@ -272,6 +281,8 @@ export class PageRoutes {
       missingVersion: asksForMissingVersion ? requestedVersion : null,
       olderVersion: shownVersion === openedArtifact.summary.version ? null : await this.#olderVersion(artifactId, shownVersion),
       artifactUrl: await this.#context.artifactPages.entryPageUrl(artifactId, shownVersion, now),
+      canStar,
+      isStarred: existingStar !== null,
       usercontentOrigin: this.#settings.usercontentOrigin,
       now,
     }
