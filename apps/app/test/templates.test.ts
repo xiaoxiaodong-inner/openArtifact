@@ -169,6 +169,13 @@ describe('official starter templates (docs-guide@v1)', () => {
       body: { baseVersion: 3, template: 'docs-guide@v1', edits: [{ path: 'chapters/01-start.md', target: '修订后的第二版文案。', replacement: 'x' }] },
     })
     expect(patchWithTemplate.status).toBe(400)
+
+    const renameWithTemplate = await app.json(`/api/artifacts/${created.body.artifactId}`, {
+      method: 'PATCH',
+      token,
+      body: { title: 'Renamed', template: 'docs-guide@v1' },
+    })
+    expect(renameWithTemplate.status).toBe(400)
   })
 
   it('rejects bad template inputs with exact error codes and zero dirty writes', async () => {

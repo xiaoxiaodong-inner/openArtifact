@@ -134,6 +134,12 @@ describe('OfficialTemplates (docs-guide@v1)', () => {
       minimalGuideFiles({
         nav: [{ group: 'G', items: [{ id: 'cl', title: 'Checklist', type: 'checklist', groups: [{ title: 'G', items: [] }] }] }],
       }), // empty checklist items
+      minimalGuideFiles({
+        nav: [{ group: 'G', items: [{ id: 'intro', title: 'A', file: 'chapters/01-intro.md', badges: 'not-an-array' }] }],
+      }), // invalid badges type
+      minimalGuideFiles({
+        nav: [{ group: 'G', items: [{ id: 'intro', title: 'A', file: 'chapters/01-intro.md', checkpoint: 'not-an-array' }] }],
+      }), // invalid checkpoint type
     ]
     for (const files of cases) {
       expect(OfficialTemplates.apply(DOCS_GUIDE_V1_ID, files)).toMatchObject({ ok: false, code: 'template_validation_failed' })

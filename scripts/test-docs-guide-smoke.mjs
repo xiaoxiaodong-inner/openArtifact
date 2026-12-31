@@ -275,12 +275,19 @@ async function main() {
     const darkIcons = await iconState()
     assert(darkIcons.theme === 'dark' && !darkIcons.sun && darkIcons.moon, `Dark theme icon mismatch: ${JSON.stringify(darkIcons)}`)
 
-    // External viewer MutationObserver sync
+    // External viewer MutationObserver sync + accent swatch click must preserve synced theme
     await cdp.evalJs(`document.documentElement.setAttribute('data-theme', 'light')`)
-    await cdp.waitFor(`!document.getElementById('icon-sun').hasAttribute('hidden') && document.getElementById('icon-moon').hasAttribute('hidden')`, 2000, 'external theme sync')
+    await cdp.waitFor(`!document.getElementById('icon-sun').hasAttribute('hidden') && document.getElementById('icon-moon').hasAttribute('hidden')`, 2000, 'external theme sync to light')
     const syncedIcons = await iconState()
     assert(syncedIcons.sun && !syncedIcons.moon, `External data-theme sync failed: ${JSON.stringify(syncedIcons)}`)
-    console.log('✓ [2/7] Sun/moon mutual exclusion verified (light, dark, and external data-theme sync)')
+
+    await cdp.evalJs(`document.documentElement.setAttribute('data-theme', 'dark')`)
+    await cdp.waitFor(`document.getElementById('icon-sun').hasAttribute('hidden') && !document.getElementById('icon-moon').hasAttribute('hidden')`, 2000, 'external theme sync to dark')
+    await cdp.evalJs(`document.querySelector('#accent-swatches button[data-accent-val="cobalt"]').click()`)
+    const afterAccent = await iconState()
+    assert(afterAccent.theme === 'dark' && !afterAccent.sun && afterAccent.moon, `Accent click reverted externally synced dark theme: ${JSON.stringify(afterAccent)}`)
+    await cdp.evalJs(`document.querySelector('#accent-swatches button[data-accent-val=""]').click(); document.documentElement.setAttribute('data-theme', 'light')`)
+    console.log('✓ [2/7] Sun/moon mutual exclusion & external data-theme sync (+ accent persistence) verified')
 
     // Check 4: Checklist TOC cleanliness & gate state
     await cdp.evalJs(`location.hash = '#/checklist'`)
@@ -422,6 +429,47 @@ async function main() {
     assert(consoleErrors.length === 0, `Console errors observed: ${consoleErrors.join(' | ')}`)
     assert(pageExceptions.length === 0, `Page exceptions observed: ${pageExceptions.join(' | ')}`)
     assert(failedRequests.length === 0, `Failed requests observed: ${failedRequests.join(' | ')}`)
+
+    // Regression probes: pre-boot viewer data-theme preservation, & query-param URLs, and entity-safe search highlight
+    const probeGuide = {
+      schemaVersion: 1,
+      lang: 'en',
+      title: 'Camp & Co Probe',
+      glossary: { 'Camp & Co': 'Entity-safe search term' },
+      nav: [{ group: 'Probe', items: [{ id: 'p1', title: 'Camp & Co', file: 'chapters/p1.md' }] }],
+    }
+    const probeIndex = new TextDecoder().decode(previewFiles.find(f => f.path === 'index.html').body).replace(
+      '<head>',
+      `<head><script>document.documentElement.setAttribute('data-theme', 'dark');</script>`,
+    )
+    const probeFiles = [
+      ...previewFiles.filter(f => f.path !== 'index.html' && f.path !== 'guide.json' && !f.path.startsWith('chapters/')),
+      { path: 'index.html', contentType: 'text/html; charset=utf-8', body: new TextEncoder().encode(probeIndex) },
+      { path: 'guide.json', contentType: 'application/json', body: new TextEncoder().encode(JSON.stringify(probeGuide)) },
+      { path: 'chapters/p1.md', contentType: 'text/markdown; charset=utf-8', body: new TextEncoder().encode('Visit [Query Link](https://example.com/a?x=1&y=2) now.') },
+    ]
+    const probeSrv = await startTemplateServer(probeFiles)
+    try {
+      await cdp.send('Page.navigate', { url: `${probeSrv.origin}/` })
+      await cdp.waitFor(`document.querySelector('#main .prose a')`, 5000, 'probe chapter render')
+      const probeRes = await cdp.evalJs(`(() => {
+        const a = document.querySelector('#main .prose a');
+        return {
+          theme: document.documentElement.getAttribute('data-theme'),
+          moonVisible: !document.getElementById('icon-moon').hasAttribute('hidden'),
+          href: a?.getAttribute('href'),
+        };
+      })()`)
+      assert(probeRes.theme === 'dark' && probeRes.moonVisible, `Pre-boot data-theme="dark" was overwritten: ${JSON.stringify(probeRes)}`)
+      assert(probeRes.href === 'https://example.com/a?x=1&y=2', `Double-escaped query-param URL: ${probeRes.href}`)
+
+      await cdp.waitFor(`(document.getElementById('btn-search').click(), document.getElementById('search-input').value = 'amp', document.getElementById('search-input').dispatchEvent(new Event('input')), document.querySelectorAll('#search-results a').length > 0)`, 5000, 'probe search')
+      const entityCheck = await cdp.evalJs(`document.querySelector('#search-results .search-item__title')?.innerHTML`)
+      assert(entityCheck === 'C<mark class="search-hl">amp</mark> &amp; Co', `Corrupted HTML entity in search highlight: ${entityCheck}`)
+    } finally {
+      probeSrv.server.close()
+    }
+    console.log('✓ [regression] Pre-boot theme sync, & query-param links, and entity-safe search highlight verified')
     console.log('All 7 docs-guide@v1 Chromium regression checks passed!')
   } finally {
     cdp.close()

@@ -342,5 +342,8 @@ describe('McpEndpoint', () => {
     expect(fakeApp.calls[2]).toMatchObject({ method: 'GET', url: 'http://app.test/api/templates/docs-guide%40v1?mode=files' })
     expect(fakeApp.calls[3]).toMatchObject({ method: 'POST', url: 'http://app.test/api/artifacts', body: { template: 'docs-guide@v1' } })
     expect(fakeApp.calls[4]).toMatchObject({ method: 'POST', url: `http://app.test/api/uploads/${uploadId}/finish`, body: { template: 'docs-guide@v1' } })
+    expect((await callTool(endpoint, 'get_template', { id: '..' })).isError).toBe(true)
+    expect((await callTool(endpoint, 'get_template', { id: 'a/b' })).isError).toBe(true)
+    expect(fakeApp.calls).toHaveLength(5)
   })
 })

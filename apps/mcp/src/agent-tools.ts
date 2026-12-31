@@ -425,7 +425,9 @@ export class AgentTools {
 
   async #getTemplate(toolArguments: Record<string, unknown>): Promise<ToolResult> {
     const id = typeof toolArguments.id === 'string' ? toolArguments.id.trim() : ''
-    if (!id) return AgentTools.#error('id must be a non-empty template ID, e.g. "docs-guide@v1"')
+    if (!id || id === '.' || id === '..' || id.includes('/')) {
+      return AgentTools.#error('id must be a valid template ID, e.g. "docs-guide@v1"')
+    }
     const mode = toolArguments.mode === undefined ? 'contract' : toolArguments.mode
     if (mode !== 'contract' && mode !== 'files') return AgentTools.#error('mode must be "contract" or "files"')
     const response = await this.#appClient.call('GET', `/api/templates/${encodeURIComponent(id)}?mode=${mode}`)

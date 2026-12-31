@@ -267,6 +267,9 @@ export class ArtifactApi {
     const identity = await this.#context.requireIdentity()
     const { summary } = await this.#context.gate.require(artifactId, identity, request, 'canRename', 'rename this artifact')
     const requestBody = await JsonBody.of(request)
+    if (requestBody.has('template') && requestBody.raw('template') !== null) {
+      throw HttpError.badRequest('template can only be used when creating a new artifact')
+    }
     const changesSummary = requestBody.has('summary')
     const changesShareText = requestBody.has('shareText')
     if (!requestBody.has('title') && !requestBody.has('slug') && !changesSummary && !changesShareText) throw HttpError.badRequest('send a title, a slug, a summary, a shareText, or several of them')

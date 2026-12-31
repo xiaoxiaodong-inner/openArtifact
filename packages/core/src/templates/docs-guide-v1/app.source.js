@@ -9,7 +9,7 @@ const ZH="复制|✓ 已复制|← 上一章|下一章 →|本章自检点|✓ �
 const EN="Copy|✓ Copied|← Prev|Next →|Checkpoint|✓ Done|Checklist|Not ready|All passed|Copy todo|✓ Copied|Reset|✓ Done|Session-only.|Chapter|Section|FAQ|Term|BEFORE|AFTER|Load failed|Press ⌘K".split("|");
 const nav=$("site-nav"),main=$("main"),body=$("site-body"),toc=$("toc-list"),tocW=$("site-toc"),scrim=$("nav-scrim"),mBtn=$("btn-menu");
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const href=u=>/^(javascript|vbscript|data):/i.test(u=String(u||"").trim())?"#":esc(u);
+const href=u=>/^(javascript|vbscript|data):/i.test((u=String(u||"").trim()).replace(/&amp;/g,"&"))?"#":u;
 const slug=(s,m)=>{let b=String(s||"").toLowerCase().trim().replace(/[^\p{L}\p{N}_\-\s]/gu,"").replace(/\s+/g,"-").replace(/-+/g,"-")||"s",id=b,n=2;while(m[id])id=b+"-"+n++;return m[id]=1,id};
 const pipes=b=>b.split("\n").map(l=>l.trim()).filter(Boolean).map(l=>l.replace(/^[-*]\s+/,"").split("|").map(x=>x.trim()));
 const h=(t,c,b,a="")=>`<${t}${c?` class="${c}"`:""}${a}>${b}</${t}>`,dv=(c,b,a="")=>h("div",c,b,a),sp=(c,b,a="")=>h("span",c,b,a),bt=(c,b,a="")=>h("button",c,b,' type="button"'+a);
@@ -49,15 +49,15 @@ return out.join("\n");
 function initLook(){
 const sysD=matchMedia("(prefers-color-scheme: dark)"),syncI=r=>{ta($("icon-sun"),H,r==="dark");ta($("icon-moon"),H,r!=="dark")};
 const apply=()=>{const r=mem.th==="system"?(sysD.matches?"dark":"light"):mem.th;syncT=1;sa(E,"data-theme",r);mem.ac?sa(E,"data-accent",mem.ac):E.removeAttribute("data-accent");syncT=0;syncI(r);ta($("look-dot"),H,!mem.ac);$$("#theme-seg button").forEach(b=>sa(b,AC,b.dataset.themeVal===mem.th));$("accent-name").textContent=(ACC.find(x=>x[0]===mem.ac)||ACC[0])[en?2:1];$$("#accent-swatches button").forEach(b=>sa(b,AC,b.dataset.accentVal===mem.ac))};
-const qt=new URLSearchParams(location.search).get("theme"),sw=$("accent-swatches"),lb=$("btn-look"),lp=$("look-pop");
-if(qt==="light"||qt==="dark")mem.th=qt;
+const qt=new URLSearchParams(location.search).get("theme"),pre=E.getAttribute("data-theme"),sw=$("accent-swatches"),lb=$("btn-look"),lp=$("look-pop");
+if(qt==="light"||qt==="dark")mem.th=qt;else if(pre==="light"||pre==="dark")mem.th=pre;
 sw.innerHTML=ACC.map(a=>bt("swatch","",` role="radio" data-accent-val="${a[0]}" aria-label="${a[en?2:1]}" title="${a[en?2:1]}" style="--sw:${a[3]}"`)).join("");
 $$("button",sw).forEach(b=>on(b,K,()=>{mem.ac=b.dataset.accentVal;apply()}));
 $$("#theme-seg button").forEach(b=>on(b,K,()=>{mem.th=b.dataset.themeVal;apply()}));
 on(lb,K,e=>{e.stopPropagation();lp.hidden=!lp.hidden;sa(lb,AE,!lp.hidden)});
 on(D,K,e=>{if(!lp.hidden&&!lp.contains(e.target)&&e.target!==lb){lp.hidden=true;sa(lb,AE,false)}});
 sysD.addEventListener?.("change",apply);
-new MutationObserver(()=>{if(!syncT){const dt=E.getAttribute("data-theme");if(dt==="dark"||dt==="light")syncI(dt)}}).observe(E,{attributes:true,attributeFilter:["data-theme"]});
+new MutationObserver(()=>{if(!syncT){const dt=E.getAttribute("data-theme");if(dt==="dark"||dt==="light"){mem.th=dt;syncI(dt);$$("#theme-seg button").forEach(b=>sa(b,AC,b.dataset.themeVal===mem.th))}}}).observe(E,{attributes:true,attributeFilter:["data-theme"]});
 apply();
 }
 
@@ -104,7 +104,7 @@ if(cp){const sv=mem.cp[ch.id]||(mem.cp[ch.id]=M()),bs=$$("input",cp),ce=cp.query
 afterCl?.();if(rt.a){const t=$(rt.a);if(t){t.scrollIntoView();return}}scrollTo({top:0,behavior:"auto"});
 }
 
-const hl=(t,kw)=>{const s=esc(t);return kw?s.replace(new RegExp(`(${kw.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")})`,"ig"),'<mark class="search-hl">$1</mark>'):s};
+const hl=(t,kw)=>{const s=String(t??"");if(!kw)return esc(s);const r=new RegExp(`(${kw.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")})`,"ig");return s.split(r).map((p,i)=>i%2?`<mark class="search-hl">${esc(p)}</mark>`:esc(p)).join("")};
 function initSearch(){
 const bd=$("search-backdrop"),inp=$("search-input"),res=$("search-results"),S="search-item";let sel=0;
 const score=(e,kw)=>{let s=e.tl===kw?120:e.tl.startsWith(kw)?90:e.tl.includes(kw)?70:0;if(e.k==="term"&&e.tl.includes(kw))s+=18;if(e.k==="sec"&&e.tl.includes(kw))s+=12;if(e.k==="faq"&&e.tl.includes(kw))s+=10;return s+(e.ml.includes(kw)?20:0)+(e.bl.includes(kw)?8:0)};

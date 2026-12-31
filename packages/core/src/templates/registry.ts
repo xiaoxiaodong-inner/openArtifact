@@ -31,6 +31,10 @@ function nonEmptyString(value: unknown, maxLength = 2000): string | null {
   return trimmed.length > 0 && trimmed.length <= maxLength ? trimmed : null
 }
 
+function isStringArray(value: unknown, maxItemLength = 500): value is string[] {
+  return Array.isArray(value) && value.every(entry => nonEmptyString(entry, maxItemLength) !== null)
+}
+
 function isSafeRelativePath(path: string): boolean {
   if (!path || path.length > 512 || path.includes('\\')) return false
   const segments = path.split('/')
@@ -104,6 +108,12 @@ function validateGuideConfig(raw: unknown, submittedPaths: ReadonlySet<string>):
       seenIds.add(id)
       const itemTitle = nonEmptyString(item.title, 200)
       if (!itemTitle) return { ok: false, error: `guide.json: chapter "${id}" must have a non-empty title` }
+      if (item.badges !== undefined && !isStringArray(item.badges, 80)) {
+        return { ok: false, error: `guide.json: chapter "${id}".badges must be an array of non-empty strings` }
+      }
+      if (item.checkpoint !== undefined && !isStringArray(item.checkpoint, 500)) {
+        return { ok: false, error: `guide.json: chapter "${id}".checkpoint must be an array of non-empty strings` }
+      }
 
       if (item.type === 'checklist') {
         const checkedGroups = validateChecklistGroups(item.groups, id)
