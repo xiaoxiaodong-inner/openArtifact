@@ -462,11 +462,59 @@ class MoreCards {
   }
 }
 
+function wireTemplatesDialog() {
+  const dialog = document.getElementById('templates-dialog')
+  const frame = document.getElementById('templates-dialog-frame')
+  if (!dialog || !frame) return () => {}
+  const themeButtons = [...dialog.querySelectorAll('[data-modal-template-theme]')]
+  let activeTheme = 'light'
+  const syncTheme = theme => {
+    if (theme !== 'light' && theme !== 'dark') return
+    activeTheme = theme
+    for (const button of themeButtons) {
+      button.setAttribute('aria-pressed', String(button.dataset.modalTemplateTheme === activeTheme))
+    }
+    const base = frame.dataset.previewBase
+    if (base) frame.src = `${base}?theme=${activeTheme}`
+  }
+  const close = () => Xxd.closeDialog(dialog)
+  for (const closer of dialog.querySelectorAll('[data-close-templates]')) closer.addEventListener('click', close)
+  for (const button of themeButtons) {
+    button.addEventListener('click', () => syncTheme(button.dataset.modalTemplateTheme))
+  }
+  return () => {
+    if (!frame.getAttribute('src')) syncTheme(activeTheme)
+    Xxd.openDialog(dialog)
+  }
+}
+
+async function copyTemplatePrompt(text) {
+  try {
+    await navigator.clipboard.writeText(text)
+    Xxd.toast(m.client.home.templatePromptCopied, { tone: 'success' })
+  } catch {
+    Xxd.toast(m.client.home.templatePromptCopyFailed, { tone: 'danger' })
+  }
+}
+
 if (homeConfig?.justRemoved) offerUndo(homeConfig.justRemoved)
 const openRenameDialog = wireRenameDialog()
+const openTemplatesDialog = wireTemplatesDialog()
 const syncRemovedBatch = wireRemovedBatchBar()
 // Delegated, because more cards and rows arrive after the page loads.
 document.addEventListener('click', event => {
+  const openTemplatesBtn = event.target.closest('[data-open-templates]')
+  if (openTemplatesBtn) {
+    event.preventDefault()
+    openTemplatesDialog()
+    return
+  }
+  const copyPromptBtn = event.target.closest('[data-copy-template-prompt]')
+  if (copyPromptBtn) {
+    event.preventDefault()
+    copyTemplatePrompt(copyPromptBtn.dataset.copyTemplatePrompt ?? '')
+    return
+  }
   const copyButton = event.target.closest('[data-copy-artifact-url]')
   if (copyButton) {
     event.preventDefault()

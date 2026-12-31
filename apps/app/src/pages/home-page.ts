@@ -254,8 +254,9 @@ export class HomePage {
     const renameDialog = model.query.filter === 'removed' ? '' : HomePage.#renameDialog(model.m)
     const body = html`${PageShell.topBar(model.m, model.identity, topBarMiddle)}${PageShell.withSidebar(HomePage.#sidebar(model), main)}
 ${renameDialog}
+${HomePage.#templatesDialog(model.m)}
 ${PageShell.jsonData('home-config', { justRemoved: HomePage.#justRemovedJson(model.justRemoved) })}`
-    return PageShell.render({ m: model.m, title: 'Open Artifact', body, scripts: ['common.js', 'home.js'], frameOrigin: model.usercontentOrigin })
+    return PageShell.render({ m: model.m, title: 'Open Artifact', body, scripts: ['common.js', 'home.js'], frameOrigin: model.usercontentOrigin, allowSelfFrame: true })
   }
 
   static #renameDialog(m: Messages): SafeHtml {
@@ -280,6 +281,55 @@ ${PageShell.jsonData('home-config', { justRemoved: HomePage.#justRemovedJson(mod
 </dialog>`
   }
 
+  static #templatesDialog(m: Messages): SafeHtml {
+    const t = m.home.templates
+    return html`<dialog class="xxd-dialog templates-dialog" id="templates-dialog" aria-labelledby="templates-dialog-title">
+  <div class="xxd-dialog__head">
+    <h2 class="xxd-dialog__title" id="templates-dialog-title">${t.dialogTitle}</h2>
+    <button type="button" class="xxd-btn" data-variant="ghost" data-icon-only data-size="sm" data-close-templates aria-label="${m.client.dialog.close}">${PageShell.icon('X', 16)}</button>
+  </div>
+  <div class="xxd-dialog__body templates-dialog__body">
+    <p class="xxd-text templates-dialog__desc" data-variant="secondary">${t.dialogDesc}</p>
+    <div class="templates-dialog__card">
+      <div class="templates-dialog__card-head">
+        <div class="templates-dialog__meta">
+          <div class="templates-dialog__badges">
+            <span class="xxd-badge xxd-mono" data-size="sm">docs-guide@v1</span>
+            <span class="xxd-badge" data-size="sm">${t.copyOnCreateBadge}</span>
+          </div>
+          <h3 class="templates-dialog__name">${t.docsGuideName}</h3>
+          <p class="xxd-text templates-dialog__summary" data-variant="secondary">${t.docsGuideSummary}</p>
+        </div>
+        <div class="templates-dialog__controls">
+          <div class="xxd-btn-group template-theme-switch" role="group" aria-label="${t.themeToggleLabel}">
+            <button type="button" class="xxd-btn" data-variant="ghost" data-size="xs" data-modal-template-theme="light" aria-pressed="true">${t.lightPreview}</button>
+            <button type="button" class="xxd-btn" data-variant="ghost" data-size="xs" data-modal-template-theme="dark" aria-pressed="false">${t.darkPreview}</button>
+          </div>
+        </div>
+      </div>
+      <div class="templates-dialog__preview">
+        <iframe
+          class="templates-dialog__frame"
+          id="templates-dialog-frame"
+          data-preview-base="/templates/docs-guide-v1/sandbox/"
+          title="${t.previewFrameTitle}"
+          sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
+          referrerpolicy="no-referrer"
+        ></iframe>
+      </div>
+      <div class="templates-dialog__prompt-wrap">
+        <span class="templates-dialog__prompt-label">${t.promptLabel}</span>
+        <pre class="templates-dialog__prompt"><code>${t.promptText}</code></pre>
+      </div>
+    </div>
+  </div>
+  <div class="xxd-dialog__actions templates-dialog__actions">
+    <a class="xxd-btn" href="/templates/docs-guide-v1" target="_blank" rel="noopener">${PageShell.icon('ExternalLink', 14)}<span>${t.openFullPreview}</span></a>
+    <button type="button" class="xxd-btn" data-variant="primary" data-copy-template-prompt="${t.promptText}">${PageShell.icon('Copy', 14)}<span>${t.copyPrompt}</span></button>
+  </div>
+</dialog>`
+  }
+
   static #artifactsSection(model: HomeModel): SafeHtml {
     const { m, query, page } = model
     const isNarrowed = query.author !== null || query.agent !== null || query.visibility !== null || query.search.trim() !== ''
@@ -287,6 +337,9 @@ ${PageShell.jsonData('home-config', { justRemoved: HomePage.#justRemovedJson(mod
     return html`${model.identity.hasChosenName || !hasCards ? '' : HomePage.#nameNudge(m, model.identity)}<header class="xxd-page-header home-header">
   <div class="xxd-page-header__row">
     <h1 class="xxd-page-header__title">${query.search.trim() !== '' ? m.home.headingSearch : query.filter === 'all' ? m.home.headingAll : m.home.filters[query.filter]}${hasCards && query.search.trim() === '' ? html`<span class="home-count">${String(page.total)}</span>` : ''}</h1>
+    <div class="xxd-page-header__actions">
+      <button type="button" class="xxd-btn" data-size="sm" data-open-templates>${PageShell.icon('Columns2', 14)}<span>${m.home.templates.button}</span></button>
+    </div>
   </div>
   <p class="xxd-page-header__desc">${m.home.filterDescriptions[query.filter]}</p>
 </header>

@@ -60,7 +60,7 @@ export class AgentGuide {
 - Share the \`url\` the response returns. It stays valid when the title or slug changes later.
 
 ### How to connect
-- MCP (preferred): ${this.#mcpUrl}, header \`Authorization: Bearer <personal API token>\`. Tools: prepare_upload, finish_upload, publish, update, inspect, read, patch, list, list_review_batches, claim_review_batch, complete_review_batch, list_my_comments, list_comments, reply_comment, get_guide.
+- MCP (preferred): ${this.#mcpUrl}, header \`Authorization: Bearer <personal API token>\`. Tools: prepare_upload, finish_upload, publish, update, inspect, read, patch, list, list_templates, get_template, list_review_batches, claim_review_batch, complete_review_batch, list_my_comments, list_comments, reply_comment, get_guide.
 - HTTP: ${api}, same header. Also send \`X-Open-Artifact-Client: <your client name>\` so people see which agent published.
 - A token has a scope, chosen when your person creates it. \`publish\` (the default) publishes, updates, reads, lists, comments, uses shared data and renames. \`full\` can also change sharing and remove or restore artifacts. With a \`publish\` token those calls answer 403 "this token may only publish"; tell your person instead of retrying.
 
@@ -75,6 +75,11 @@ export class AgentGuide {
 - Scripts load only from your own files and https://cdnjs.cloudflare.com, https://cdn.jsdelivr.net/npm, https://unpkg.com. Fonts from Google Fonts. No other network access.
 - The page runs in a sandbox on its own origin: no cookies, and \`localStorage\` throws. Keep state in shared data (below).
 - Give the page a short \`<title>\`, support light and dark themes, work at phone width, and write in the language the person uses.
+
+### Official templates
+- Call \`list_templates\` to discover built-in starter templates, and \`get_template(id="docs-guide@v1")\` to fetch the compact contract (<= 2 KB) before writing a multi-chapter guide or playbook.
+- When publishing a new artifact with \`publish\` or \`finish_upload\`, pass \`template: "docs-guide@v1"\` and upload only \`guide.json\` + \`chapters/*.md\`; the server injects the template shell once (Copy-on-Create).
+- After creation, the artifact owns all of its files—use \`inspect\`, \`read\`, and \`patch\` to update chapters or customize shell files normally.
 
 ### Limits
 - A workspace holds at most ${WORKSPACE_LIMITS.activeArtifacts} active artifacts and ${WORKSPACE_LIMITS.fileBytes / 1024 ** 3} GiB of files, every version's files counted; a removed artifact's files count until it is purged 30 days later. Past either, publish and update answer \`workspace_quota_reached\` and save nothing. Tell your person: a removed artifact stops counting toward the number at once, but its space comes back only when they remove it and then delete it forever under Recently deleted (最近删除) on the home page, or 30 days later. Prefer a new version of an existing artifact to a new artifact.
@@ -135,7 +140,8 @@ const viewer = await window.openArtifact.viewer()  // { userId, name } or null f
 Collection names and ids: letters, digits, \`-\`, \`_\`; at most 64 characters. A document is at most 64 KB of JSON. A page keeps at most ${SHARED_DATA_BUDGETS.artifactDocuments} documents and ${SHARED_DATA_BUDGETS.artifactBytes / 1024 ** 2} MB of shared data, and all the pages of a workspace ${SHARED_DATA_BUDGETS.workspaceBytes / 1024 ** 2} MB; past any of these, \`put\` and \`add\` fail with \`shared_data_full\` and save nothing, so design pages that replace or delete documents rather than adding one per event. Visitors who are not signed in may change shared data about once a second from one network, and each person signed in 300 times a minute.
 
 ### HTTP API
-- \`POST ${api}/artifacts\` \`{ title, slug?, visibility?, workspaceGrantRole?, publicLinkExpiresAt?, listed?, summary?, shareText?, note?, files: [{ path, content, encoding?: "utf8"|"base64", contentType? }] }\`
+- \`GET ${api}/templates\` lists official starter templates; \`GET ${api}/templates/{id}?mode=contract|files\` returns the compact authoring contract (default) or reference files.
+- \`POST ${api}/artifacts\` \`{ title, slug?, template?, visibility?, workspaceGrantRole?, publicLinkExpiresAt?, listed?, summary?, shareText?, note?, files: [{ path, content, encoding?: "utf8"|"base64", contentType? }] }\`
 - \`GET ${api}/artifacts?q=report&limit=20&offset=0\`, \`GET ${api}/artifacts/{id}/inspect\`, \`GET ${api}/artifacts/{id}\`. Inspect and read accept \`version\`. Read accepts repeated \`path\` (up to 20) and optionally \`startLine\` and \`endLine\` for a single path.
 - \`PATCH ${api}/artifacts/{id}/version\` \`{ baseVersion, note?, edits?, upsertFiles?, deletePaths? }\`. Unmentioned files carry over. Each new version still counts in full toward storage.
 - \`PUT ${api}/artifacts/{id}\` \`{ baseVersion, note, files, title?, slug?, summary?, shareText? }\`; \`PATCH ${api}/artifacts/{id}\` \`{ title?, slug?, summary?, shareText? }\` renames or re-summarizes without a new version. \`{id}\` is the \`artifactId\`; the address part of a link someone gave you (\`/a/{this-part}\`) works too

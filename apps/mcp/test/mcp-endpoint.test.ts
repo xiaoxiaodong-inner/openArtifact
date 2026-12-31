@@ -80,7 +80,7 @@ describe('McpEndpoint', () => {
     const response = await rpc(mcpEndpoint(new FakeApp()), { jsonrpc: '2.0', id: 2, method: 'tools/list' })
     const { result } = (await response.json()) as { result: { tools: { name: string; inputSchema: { type: string } }[] } }
 
-    expect(result.tools.map(tool => tool.name)).toEqual(['publish', 'update', 'prepare_upload', 'finish_upload', 'inspect', 'read', 'patch', 'list', 'list_review_batches', 'claim_review_batch', 'complete_review_batch', 'list_my_comments', 'list_comments', 'reply_comment', 'get_guide'])
+    expect(result.tools.map(tool => tool.name)).toEqual(['publish', 'update', 'prepare_upload', 'finish_upload', 'inspect', 'read', 'patch', 'list', 'list_review_batches', 'claim_review_batch', 'complete_review_batch', 'list_my_comments', 'list_comments', 'reply_comment', 'list_templates', 'get_template', 'get_guide'])
     expect(result.tools.every(tool => tool.inputSchema.type === 'object')).toBe(true)
   })
 
@@ -309,5 +309,38 @@ describe('McpEndpoint', () => {
       'my-own-bot',
       'MCP',
     ])
+  })
+
+  it('lists templates, fetches compact contracts (<= 2,048 bytes), and forwards template on publish and finish_upload', async () => {
+    const sampleContract = { id: 'docs-guide@v1', version: '1.0.0', summary: 'Guide template', requiredFiles: ['guide.json'], shortcodes: [':::compare'] }
+    const uploadId = crypto.randomUUID()
+    const fakeApp = new FakeApp(
+      Response.json({ templates: [{ id: 'docs-guide@v1', version: '1.0.0' }] }),
+      Response.json(sampleContract),
+      Response.json({ template: { id: 'docs-guide@v1' }, files: [{ path: 'index.html', content: '<!doctype html>' }] }),
+      Response.json({ artifactId: 'a1', version: 1, url: 'http://app.test/a/guide-k7f3q9x2m4ab', sourceTemplate: 'docs-guide@v1' }, { status: 201 }),
+      Response.json({ artifactId: 'a2', version: 1, url: 'http://app.test/a/guide-p2r8w4n6c1zd', sourceTemplate: 'docs-guide@v1' }, { status: 201 }),
+    )
+    const endpoint = mcpEndpoint(fakeApp)
+
+    const listed = await callTool(endpoint, 'list_templates', {})
+    const contract = await callTool(endpoint, 'get_template', { id: 'docs-guide@v1' })
+    const files = await callTool(endpoint, 'get_template', { id: 'docs-guide@v1', mode: 'files' })
+    await callTool(endpoint, 'publish', {
+      title: 'Team Guide',
+      template: 'docs-guide@v1',
+      files: [{ path: 'guide.json', content: '{}' }],
+    })
+    await callTool(endpoint, 'finish_upload', { uploadId, title: 'Uploaded Guide', template: 'docs-guide@v1' })
+
+    expect(listed.content[0]?.text).toContain('docs-guide@v1')
+    expect(new TextEncoder().encode(contract.content[0]!.text).byteLength).toBeLessThanOrEqual(2048)
+    expect(JSON.parse(contract.content[0]!.text)).toEqual(sampleContract)
+    expect(files.content[0]?.text).toContain('index.html')
+    expect(fakeApp.calls[0]).toMatchObject({ method: 'GET', url: 'http://app.test/api/templates' })
+    expect(fakeApp.calls[1]).toMatchObject({ method: 'GET', url: 'http://app.test/api/templates/docs-guide%40v1?mode=contract' })
+    expect(fakeApp.calls[2]).toMatchObject({ method: 'GET', url: 'http://app.test/api/templates/docs-guide%40v1?mode=files' })
+    expect(fakeApp.calls[3]).toMatchObject({ method: 'POST', url: 'http://app.test/api/artifacts', body: { template: 'docs-guide@v1' } })
+    expect(fakeApp.calls[4]).toMatchObject({ method: 'POST', url: `http://app.test/api/uploads/${uploadId}/finish`, body: { template: 'docs-guide@v1' } })
   })
 })

@@ -58,6 +58,8 @@ export interface NewArtifact extends Omit<Publication, 'origin' | 'review'> {
   summary: string | null
   /** Already checked to fit in a post on X with the link; null leaves the post to the title and summary. */
   shareText: string | null
+  /** Informational starter template id used at v1 creation (e.g. `docs-guide@v1`); null for custom pages. */
+  sourceTemplate?: string | null
 }
 
 export interface CreatedArtifact {
@@ -93,6 +95,8 @@ export interface ArtifactSummary {
   shareText: string | null
   /** Optional static cover file path in the current version (e.g. `_cover.webp`); null falls back to live preview. */
   coverPath?: string | null
+  /** Informational starter template id recorded at v1 creation; null for custom pages. */
+  sourceTemplate?: string | null
 }
 
 /** SQL-backed query parameters for searching and paging artifacts within a workspace. */

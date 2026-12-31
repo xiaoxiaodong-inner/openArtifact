@@ -36,6 +36,9 @@ export type ErrorCode =
   | 'workspace_changed'
   | 'workspace_deleted'
   | 'personal_workspace'
+  | 'template_not_found'
+  | 'template_validation_failed'
+  | 'template_shell_conflict'
 
 /** Which request field an error is about, so a page can show it under that field. */
 export interface FieldDetail {

@@ -30,7 +30,7 @@ const SUMMARY_SELECT = `
          artifacts.public_link_shows_comments, artifacts.listed, COALESCE(artifacts.summary, artifact_versions.excerpt) AS summary, artifacts.share_text,
          artifacts.current_version, artifacts.updated_at, artifact_versions.published_via,
          artifact_versions.note AS current_version_note, artifact_versions.created_at AS current_version_at,
-         artifacts.removed_at, artifacts.removed_by, artifacts.removed_as_admin,
+         artifacts.removed_at, artifacts.removed_by, artifacts.removed_as_admin, artifacts.source_template,
          (SELECT artifact_files.path FROM artifact_files
           WHERE artifact_files.artifact_id = artifacts.id AND artifact_files.upload_id = artifacts.current_upload_id
             AND artifact_files.path IN (${COVER_PATHS_SQL})
@@ -63,6 +63,7 @@ interface SummaryRow {
   removed_at: number | null
   removed_by: string | null
   removed_as_admin: number | null
+  source_template: string | null
   cover_path: string | null
 }
 
@@ -123,8 +124,8 @@ export class CloudflareArtifactRepository implements ArtifactRepository {
     await this.#writeVersion(artifactId, newArtifact.files, uploadId => [
       this.#db
         .prepare(
-          `INSERT INTO artifacts (id, short_id, slug, workspace_id, author_id, title, visibility, workspace_grant_role, public_link_expires_at, listed, summary, share_text, current_version, current_upload_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO artifacts (id, short_id, slug, workspace_id, author_id, title, visibility, workspace_grant_role, public_link_expires_at, listed, summary, share_text, source_template, current_version, current_upload_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .bind(
           artifactId,
@@ -139,6 +140,7 @@ export class CloudflareArtifactRepository implements ArtifactRepository {
           newArtifact.listed ? 1 : 0,
           newArtifact.summary,
           newArtifact.shareText,
+          newArtifact.sourceTemplate ?? null,
           firstVersion,
           uploadId,
           createdAt,
@@ -593,6 +595,7 @@ export class CloudflareArtifactRepository implements ArtifactRepository {
       updatedAt: summaryRow.updated_at,
       removal: CloudflareArtifactRepository.#removalOf(summaryRow),
       coverPath: summaryRow.cover_path,
+      sourceTemplate: summaryRow.source_template,
     }
   }
 

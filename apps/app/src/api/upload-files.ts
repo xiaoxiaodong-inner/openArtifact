@@ -50,7 +50,7 @@ function octal(bytes: Uint8Array) {
 }
 
 /** Accept only uncompressed POSIX ustar regular files. No extraction, links, devices or extension records. */
-export function uploadFiles(bytes: Uint8Array, format: UploadFormat): ArtifactFile[] {
+export function uploadFiles(bytes: Uint8Array, format: UploadFormat, options: { requireEntryPage?: boolean } = {}): ArtifactFile[] {
   if (format === 'html') return [ArtifactFileJson.fromBytes('index.html', bytes)]
   const files: ArtifactFile[] = []
   let offset = 0
@@ -58,7 +58,7 @@ export function uploadFiles(bytes: Uint8Array, format: UploadFormat): ArtifactFi
     const header = bytes.subarray(offset, offset + BLOCK)
     if (header.every(byte => byte === 0)) {
       if (offset + 2 * BLOCK > bytes.length || bytes.subarray(offset).some(byte => byte !== 0)) break
-      return ArtifactFileJson.validate(files)
+      return ArtifactFileJson.validate(files, options)
     }
     const checksum = header.reduce((sum, byte, i) => sum + (i >= 148 && i < 156 ? 32 : byte), 0)
     if (field(header.subarray(257, 263)) !== 'ustar' || checksum !== octal(header.subarray(148, 156))) {

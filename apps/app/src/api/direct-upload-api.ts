@@ -70,13 +70,18 @@ export class DirectUploadApi {
   async finish(request: Request, id: string, artifacts: ArtifactApi): Promise<Response> {
     const uploads = this.#context.repositories.directUploads
     const owner = DirectUploadApi.#owner(await this.#context.requireIdentity())
+    const requestBody = await JsonBody.of(request)
+    const template = requestBody.optionalText('template', 100)
     const target = await uploads.claim(id, owner, Date.now())
     if (!target) throw unavailable()
     try {
-      const files = uploadFiles(await uploads.read(id), target.format)
-      if (target.artifactId === null) return await artifacts.create(request, files)
+      if (target.artifactId !== null && template !== null) {
+        throw HttpError.badRequest('template can only be used when creating a new artifact')
+      }
+      const files = uploadFiles(await uploads.read(id), target.format, { requireEntryPage: template === null })
+      if (target.artifactId === null) return await artifacts.create(request, files, requestBody)
       if (target.baseVersion === null) throw HttpError.badRequest('upload is missing its baseVersion')
-      return await artifacts.update(request, target.artifactId, { files, baseVersion: target.baseVersion })
+      return await artifacts.update(request, target.artifactId, { files, baseVersion: target.baseVersion, requestBody })
     } finally {
       await this.#discard(id)
     }

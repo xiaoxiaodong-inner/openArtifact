@@ -44,6 +44,9 @@ export default {
     workspace_quota_reached: '这个工作区的页面数量或存储空间已到上限，这次没有保存。删掉不用的页面再试，用量见「工作区设置」。',
     workspace_deleted: '这个工作区已被删除。',
     personal_workspace: '个人工作区不能离开或删除，它的主人也始终是管理员。',
+    template_not_found: '找不到这个官方模板。请先查询可用模板列表后再试。',
+    template_validation_failed: '模板内容校验未通过，请检查 guide.json 和章节文件路径后重试。',
+    template_shell_conflict: '使用模板创建时不需要上传模板骨架文件（如 index.html、styles.css、app.js），请只提交内容文件。',
   }),
   /** takeDown is an admin removing someone else's artifact; delete is the author removing their own. */
   removal: {
@@ -100,6 +103,8 @@ export default {
     artifactCount: count => `${count} 个页面`,
     linkCopied: '已复制页面链接',
     copyFailed: '复制链接失败，请重试。',
+    templatePromptCopied: '已复制 Agent 提示词，直接发给你的 Agent 即可',
+    templatePromptCopyFailed: '复制提示词失败，请重试。',
     /** @param {string} title */
     renamed: title => `已重命名为「${title}」`,
     /** @param {string} message */

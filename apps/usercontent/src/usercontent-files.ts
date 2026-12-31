@@ -45,6 +45,9 @@ export class UsercontentFiles {
       headers: {
         'Content-Type': artifactFile.contentType,
         'Content-Security-Policy': this.#contentSecurityPolicy(usercontentOrigin),
+        // Sandboxed pages have an opaque origin ("null"), so sibling fetches (e.g. guide.json, chapters/*.md)
+        // are cross-origin; usercontent never reads cookies and requires an unguessable signed URL.
+        'Access-Control-Allow-Origin': '*',
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
         'Cache-Control': `private, max-age=${SIGNED_URL_CACHE_SECONDS}`,

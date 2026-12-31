@@ -84,8 +84,10 @@ describe('UsercontentFiles', () => {
     expect(contentSecurityPolicy).toContain("default-src 'none'")
     expect(contentSecurityPolicy).toContain('sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads')
     expect(contentSecurityPolicy).not.toContain('allow-same-origin')
+    expect(pageResponse.headers.get('Access-Control-Allow-Origin')).toBe('*')
     expect(pageResponse.headers.get('X-Content-Type-Options')).toBe('nosniff')
     expect(pageResponse.headers.get('Cache-Control')).toBe('private, max-age=3600')
+    expect(pageResponse.headers.get('X-Robots-Tag')).toBe('noindex')
   })
 
   it('uses https:// in CSP when running behind a TLS-terminating reverse proxy', async () => {

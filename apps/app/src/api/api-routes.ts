@@ -12,6 +12,7 @@ import { NotificationApi } from './notification-api.ts'
 import { InviteApi } from './invite-api.ts'
 import { SharedDataApi } from './shared-data-api.ts'
 import { SharingApi } from './sharing-api.ts'
+import { TemplateApi } from './template-api.ts'
 import { TokenApi } from './token-api.ts'
 import { WorkspaceApi } from './workspace-api.ts'
 
@@ -33,6 +34,7 @@ class Apis {
   readonly notifications: NotificationApi
   readonly invites: InviteApi
   readonly sharing: SharingApi
+  readonly templates: TemplateApi
   readonly tokens: TokenApi
   readonly sharedData: SharedDataApi
   readonly workspace: WorkspaceApi
@@ -48,6 +50,7 @@ class Apis {
     this.notifications = new NotificationApi(context)
     this.invites = new InviteApi(context)
     this.sharing = new SharingApi(context)
+    this.templates = new TemplateApi(context)
     this.tokens = new TokenApi(context)
     this.sharedData = new SharedDataApi(context)
     this.workspace = new WorkspaceApi(context)
@@ -103,6 +106,8 @@ const API_ROUTES: ApiRoute[] = [
   workspaceWrite('DELETE', '/api/tokens/:tokenId', (apis, _request, params) => apis.tokens.revoke(param(params, 'tokenId'))),
   route('GET', '/api/workspace/artifacts', apis => apis.artifacts.listWorkspace()),
   route('GET', '/api/workspace/audit', apis => apis.workspace.audit()),
+  route('GET', '/api/templates', apis => apis.templates.list()),
+  route('GET', '/api/templates/:templateId', (apis, request, params) => apis.templates.read(request, param(params, 'templateId'))),
   route('POST', '/api/uploads', (apis, request) => apis.uploads.prepareUpload(request, null)),
   route('POST', '/api/artifacts/:artifactId/uploads', (apis, request, params) => apis.uploads.prepareUpload(request, param(params, 'artifactId'))),
   route('PUT', '/api/uploads/:uploadId', (apis, request, params) => apis.uploads.put(request, param(params, 'uploadId'))),
