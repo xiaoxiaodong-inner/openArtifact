@@ -22,6 +22,7 @@ export class ViewerTopBar extends EventTarget {
     bar.querySelector('[data-remove-artifact]')?.addEventListener('click', () => this.#remove())
     bar.querySelector('[data-open-data]')?.addEventListener('click', openData)
     bar.querySelector('[data-star-button]')?.addEventListener('click', () => this.#toggleStar())
+    this.#showAudience(config.audience)
     new ResizeObserver(() => this.#offerFullTitleWhenCut()).observe(this.#title)
   }
 
@@ -40,7 +41,16 @@ export class ViewerTopBar extends EventTarget {
     else Xxd.rollText(badge, String(count))
   }
 
-  showVisibility({ label, visibility }) {
+  #showAudience(label) {
+    this.#config.audience = label
+    const copy = this.#bar.querySelector('[data-copy-artifact-link]')
+    if (!copy) return
+    copy.querySelector('small')?.remove()
+    copy.append(element('small', {}, label))
+  }
+
+  showVisibility({ label, visibility, audience }) {
+    this.#showAudience(audience ?? label)
     for (const visibilityLabel of document.querySelectorAll('[data-visibility-label]')) visibilityLabel.textContent = label
     for (const badge of document.querySelectorAll('.viewer-visibility[data-visibility], .viewer-share-button')) badge.dataset.visibility = visibility
     document.querySelector('.viewer-share-button')?.setAttribute('data-tooltip', label)
@@ -139,7 +149,10 @@ export class ViewerTopBar extends EventTarget {
   async #copyLink() {
     try {
       await navigator.clipboard.writeText(`${location.origin}${location.pathname}${location.search}`)
-      Xxd.toast(m.viewerClient.topBar.linkCopied, { tone: 'success', within: this.#stage })
+      Xxd.toast([m.viewerClient.topBar.linkCopied, this.#config.audience].join(' · '), {
+        tone: 'success', within: this.#stage,
+        ...(this.#config.permissions.canManageSharing ? { action: { label: m.viewerClient.share.manage, onClick: () => this.#bar.querySelector('[data-open-share]')?.click() } } : {}),
+      })
     } catch {
       Xxd.toast(m.viewerClient.topBar.linkCopyFailed, { tone: 'danger', within: this.#stage })
     }

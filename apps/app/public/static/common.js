@@ -371,3 +371,13 @@ wireSignOut()
 wireWorkspaceMenu()
 wireNotificationBell()
 if (document.querySelector('[data-account-button]')) new SearchPalette()
+
+/** Keep failures selected so the same action retries just those rows, with its normal confirmation. */
+export function showBatchFailure(checkbox, error) {
+  checkbox.checked = true
+  const row = checkbox.closest('tr')
+  const cell = row?.querySelector('[data-content-action-cell]') ?? row?.querySelector('td:last-child')
+  if (!cell) return
+  cell.querySelector('[data-batch-error]')?.remove()
+  cell.append(element('p', { role: 'alert', className: 'xxd-help', 'data-batch-error': true }, userMessageOf(error)))
+}

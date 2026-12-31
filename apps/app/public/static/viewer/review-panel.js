@@ -35,13 +35,17 @@ export class ReviewPanel {
       const selected = waiting.filter(thread => batch.commentIds.includes(thread.id))
       heading.textContent = state === 'ready' ? words.ready(resultVersion)
         : stale ? words.stale : available ? words.queued : words[state]
-      panel.append(element('p', {}, ['v' + baseVersion, selected.map(t => '#' + t.number).join(', '), batch.client].filter(Boolean).join(' · ')))
+      panel.append(element('p', {}, ['v' + baseVersion, words.waiting(batch.commentIds.length), selected.map(t => '#' + t.number).join(', '), batch.client].filter(Boolean).join(' · ')))
       if (batch.message) panel.append(element('p', {}, batch.message))
       if (batch.requestedBy !== this.config.viewer.userId && batch.requesterName) {
         panel.append(element('p', {}, words.requester(batch.requesterName)))
       }
       if (available && !stale && batch.requestedBy === this.config.viewer.userId) {
         panel.append(element('p', {}, words.hint))
+        const text = element('textarea', { className: 'xxd-textarea', rows: 4, readonly: true, 'aria-label': words.manual }, words.prompt(batch))
+        text.addEventListener('focus', () => text.select())
+        const manual = element('details', { 'data-review-manual': batch.batchId }, element('summary', {}, words.manual), text)
+        panel.append(manual)
         actions.append(button(words.copy, () => this.#copy(batch), 'primary'))
       }
       if (resultVersion) {
@@ -109,7 +113,19 @@ export class ReviewPanel {
   }
 
   async #copy(batch) {
-    const copied = await Xxd.copyText(words.prompt(batch)).catch(() => false)
+    let copied = false
+    try {
+      copied = await Xxd.copyText(words.prompt(batch))
+    } catch {
+      // A denied clipboard must never turn a successful submission into another POST.
+    }
+    if (!copied) {
+      const manual = document.querySelector(`[data-review-manual="${CSS.escape(batch.batchId)}"]`)
+      if (manual) {
+        manual.open = true
+        manual.querySelector('textarea').focus()
+      }
+    }
     Xxd.toast(copied ? words.copied : words.copyFailed, { within: this.stage })
   }
 

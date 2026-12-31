@@ -253,7 +253,15 @@ button.viewer-visibility { cursor: pointer; }
 .viewer-full__frame { position: relative; flex: 1; min-height: 0; }
 
 /* A tablet keeps the page at full width: the drawer comes over it from the right. */
-@media (max-width: 1024px) and (min-width: 641px) {
+@media (max-width: 980px) {
+  .viewer-bar__label, .viewer-bar__workspace, .viewer-bar__crumb { display: none; }
+}
+@media (max-width: 760px) {
+  .viewer-bar__end > .app-bell, .viewer-bar__end > .app-account-button { display: none; }
+  .viewer-bar, .viewer-bar__end { gap: 0; }
+}
+@media (max-width: 1279px) and (min-width: 641px) {
+  .viewer-drawer[data-dock-left] { right: auto; left: 0; }
   .viewer-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 7; box-shadow: var(--shadow-sheet); }
 }
 
@@ -264,7 +272,7 @@ button.viewer-visibility { cursor: pointer; }
   .viewer-bar { height: 52px; }
   .viewer-bar__cta { display: none; }
   .viewer-bar .viewer-share-button, .viewer-bar .viewer-star-button, .viewer-comment-group { height: 34px; min-height: 34px; border-radius: 999px; }
-  .viewer-bar .viewer-star-button.xxd-btn { display: inline-flex; align-items: center; justify-content: center; width: 34px; min-width: 34px; padding: 0; gap: 0; margin-inline-end: 4px; }
+  .viewer-bar .viewer-star-button.xxd-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; min-width: 44px; height: 44px; padding: 0; gap: 0; }
   .viewer-comment-mode { padding-inline: var(--space-2); }
   .viewer-more-menu__visibility { display: block; }
   .viewer-bar__end { gap: 0; }
@@ -347,3 +355,29 @@ button.viewer-visibility { cursor: pointer; }
 .viewer-bar__published { flex: none; display: inline-flex; align-items: center; gap: 5px; margin-inline-start: var(--space-1); color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
 .viewer-bar__published:empty { display: none; }
 @media (max-width: 1180px) { .viewer-bar__published { display: none; } }
+
+.viewer-drawer [data-write-comment] { display: none; }
+@media (max-width: 640px) {
+  .viewer-drawer:has([data-drawer-view="comments"]:not([hidden])) [data-write-comment] { display: inline-flex; min-height: 44px; }
+}
+.review-panel details { margin-block: 8px; }
+.review-panel summary { cursor: pointer; }
+.review-panel textarea { width: 100%; margin-top: 6px; }
+.viewer-count-button, .review-panel, .agent-handoff { font-variant-numeric: tabular-nums; }
+
+[data-copy-artifact-link] small { margin-inline-start: auto; color: var(--muted); white-space: normal; }
+.share-summary { font-size: var(--text-sm); line-height: 1.6; margin: 0; }
+.share-dialog__audience { overflow-wrap: anywhere; display: inline-flex; gap: 6px; align-items: center; font-size: var(--text-xs); }
+#share-form .xxd-dialog__actions { flex-wrap: wrap; }
+@media (max-width: 480px) {
+  .share-dialog__heading [data-share-subtitle] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .share-reaches { grid-auto-rows: auto; gap: 6px; }
+  .share-reach { min-height: 44px; padding: 10px; }
+  .share-reach:not(:has(input:checked, input:disabled)) small { display: none; }
+  #share-dialog { max-height: min(94dvh, var(--share-height, 94dvh)); }
+  #share-form { display: flex; flex-direction: column; max-height: inherit; min-height: 0; }
+  #share-form .share-dialog__body { min-height: 0; overflow-y: auto; scroll-padding-block: 24px; }
+  #share-form .xxd-dialog__actions { flex-shrink: 0; gap: 6px; padding-block: 10px; }
+  #share-form .xxd-dialog__actions .xxd-btn { padding-inline: 8px; }
+  #share-form .share-dialog__status { flex-basis: 50%; }
+}

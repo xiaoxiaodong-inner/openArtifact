@@ -1,4 +1,4 @@
-import { api, confirmArtifactRemoval, element, icon, m, readJsonData, removalText, removeArtifact, renderServerTimes, restoreArtifact, userMessageOf } from './common.js'
+import { api, showBatchFailure, confirmArtifactRemoval, element, icon, m, readJsonData, removalText, removeArtifact, renderServerTimes, restoreArtifact, userMessageOf } from './common.js'
 
 const homeConfig = readJsonData('home-config')
 
@@ -69,11 +69,11 @@ function adjustStarredCount(delta) {
 }
 
 function adjustSidebarCount(selector, delta) {
-  const badge = document.querySelector(selector)
-  if (!badge) return
-  const remaining = Math.max(0, Number(badge.textContent) + delta)
-  badge.textContent = remaining > 0 ? String(remaining) : ''
-  badge.title = m.client.home.artifactCount(remaining)
+  for (const badge of document.querySelectorAll(selector)) {
+    const remaining = Math.max(0, Number(badge.textContent) + delta)
+    badge.textContent = remaining > 0 ? String(remaining) : ''
+    badge.title = m.client.home.artifactCount(remaining)
+  }
 }
 
 function showOneFewerRemoved() {
@@ -108,6 +108,14 @@ function decrementLoadMoreOffset() {
   if (nextFrom > 0) url.searchParams.set('from', String(nextFrom))
   else url.searchParams.delete('from')
   link.setAttribute('href', `${url.pathname}${url.search}`)
+}
+
+function decrementVisibleCount() {
+  const count = document.querySelector('.home-header .home-count')
+  if (!count) return updateSearchResultCount(-1)
+  const next = Math.max(0, Number(count.dataset.total) - 1)
+  count.dataset.total = String(next)
+  count.textContent = m.home.pages(next)
 }
 
 function updateSearchResultCount(delta) {
@@ -165,7 +173,6 @@ function renderEmptyStarredState() {
   )
   container.replaceWith(empty)
   document.querySelector('.home-more')?.remove()
-  document.querySelector('.home-header .home-count')?.remove()
   if (searchText === '' && !isNarrowed) document.querySelector('.home-toolbar')?.remove()
 }
 
@@ -185,12 +192,7 @@ async function toggleStarFromHome(starButton) {
       const card = starButton.closest('[data-artifact-card]')
       card?.remove()
       decrementLoadMoreOffset()
-      const countEl = document.querySelector('.home-header .home-count')
-      if (countEl) {
-        const nextCount = Math.max(0, Number(countEl.textContent) - 1)
-        countEl.textContent = String(nextCount)
-      }
-      updateSearchResultCount(-1)
+      decrementVisibleCount()
       const grid = document.querySelector('[data-artifact-grid]')
       const moreLink = document.querySelector('[data-load-more]')
       if (grid && grid.children.length === 0) {
@@ -220,7 +222,7 @@ async function copyArtifactLink(button) {
   button.closest('[popover]')?.hidePopover?.()
   try {
     await navigator.clipboard.writeText(absolute)
-    Xxd.toast(m.client.home.linkCopied, { tone: 'success' })
+    Xxd.toast([m.client.home.linkCopied, button.dataset.audience].filter(Boolean).join(' · '), { tone: 'success' })
   } catch {
     Xxd.toast(m.client.home.copyFailed, { tone: 'danger' })
   }
@@ -258,6 +260,7 @@ function wireRenameDialog() {
         if (titleEl) {
           titleEl.textContent = updated.title
           titleEl.title = updated.title
+          showSeriesNumber(titleEl)
         }
         if (nextPath) {
           const link = card.querySelector('[data-artifact-link]')
@@ -309,11 +312,7 @@ async function removeFromHome(removeButton) {
     card?.remove()
     decrementLoadMoreOffset()
     adjustRemovedCount(1)
-    const countEl = document.querySelector('.home-header .home-count')
-    if (countEl) {
-      const nextCount = Math.max(0, Number(countEl.textContent) - 1)
-      countEl.textContent = String(nextCount)
-    }
+    decrementVisibleCount()
     Xxd.toast(removalText(takesDown).done(title), {
       tone: 'success',
       action: { label: m.client.home.undo, onClick: () => undoRemoval({ artifactId, title, removedAsAdmin: takesDown }) },
@@ -369,7 +368,8 @@ function wireRemovedBatchBar() {
           box.closest('tr')?.remove()
           showOneFewerRemoved()
           succeeded++
-        } catch {
+        } catch (error) {
+          showBatchFailure(box, error)
           failed++
         }
       }
@@ -399,7 +399,8 @@ function wireRemovedBatchBar() {
           box.closest('tr')?.remove()
           showOneFewerRemoved()
           succeeded++
-        } catch {
+        } catch (error) {
+          showBatchFailure(box, error)
           failed++
         }
       }
@@ -593,6 +594,7 @@ class MoreCards {
       const existingIds = new Set([...this.#grid.querySelectorAll('[data-artifact-card]')].map(card => card.dataset.artifactCard))
       const cards = [...nextPage.querySelectorAll('[data-artifact-grid] > *')].filter(card => !card.dataset?.artifactCard || !existingIds.has(card.dataset.artifactCard))
       this.#grid.append(...cards)
+      for (const card of cards) observeTitles(card)
       renderServerTimes(this.#grid)
       this.#previewPool?.observe(this.#grid)
       const nextLink = nextPage.querySelector('[data-load-more]')
@@ -656,6 +658,23 @@ document.addEventListener('change', event => {
   const navigatingSelect = event.target.closest('select[data-navigate]')
   if (navigatingSelect) location.href = navigatingSelect.value
 })
+// When clamping hides a trailing series number or date, repeat it beside the version.
+function showSeriesNumber(title) {
+  const meta = title.closest('.artifact-card')?.querySelector('.artifact-card__when')
+  if (!meta) return
+  meta.querySelector('[data-series]')?.remove()
+  if (title.scrollHeight <= title.clientHeight) return
+  const suffix = title.title.match(/(?:#|v)?\d+(?:[-./]\d+){0,2}\s*$/i)?.[0]
+  if (suffix) meta.prepend(element('span', { 'data-series': '', 'aria-hidden': true }, suffix))
+}
+
+const titles = new ResizeObserver(entries => {
+  for (const { target } of entries) showSeriesNumber(target)
+})
+function observeTitles(root) {
+  for (const title of root.querySelectorAll('.artifact-card__title')) titles.observe(title)
+}
+observeTitles(document)
 const previewPool = new PreviewPool()
 previewPool.observe(document)
 const grid = document.querySelector('[data-artifact-grid]')

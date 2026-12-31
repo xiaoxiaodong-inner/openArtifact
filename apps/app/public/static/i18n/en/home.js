@@ -2,6 +2,13 @@
 const artifacts = (/** @type {number} */ count) => `${count} ${count === 1 ? 'artifact' : 'artifacts'}`
 
 export default /** @satisfies {import('../messages').Messages['home']} */ ({
+  resetScope: 'This view clears incompatible filters',
+  across: 'Across workspaces',
+  expandSearch: 'Search this workspace',
+  pending: 'Pending',
+  filter: 'Filter',
+  pages: n => `${n.toLocaleString('en')} ${n === 1 ? 'page' : 'pages'}`,
+  filterPages: n => `Filter ${n.toLocaleString('en')} ${n === 1 ? 'page' : 'pages'}`,
   filters: {
     all: 'All',
     starred: 'Starred',
@@ -18,7 +25,7 @@ export default /** @satisfies {import('../messages').Messages['home']} */ ({
     shared: 'Artifacts whose authors added you to the share list, whichever workspace they are in.',
     removed: 'Deleted artifacts are hidden from everyone. You can restore them for 30 days, then they\'re deleted for good; or delete one forever now to free its space at once.',
     waiting_for_me: 'Comments are waiting for your reply.',
-    waiting_for_my_agent: 'Comments for an agent are still open, waiting for your agent.',
+    waiting_for_my_agent: 'Open suggestions. Check each page for batch status.',
   },
   connectAgents: 'Connect agents',
   letAgentPublish: 'Publish with an agent',
@@ -98,7 +105,7 @@ export default /** @satisfies {import('../messages').Messages['home']} */ ({
   fromWorkspace: workspace => `From the workspace “${workspace}”`,
   unresolvedComments: ({ count, forAgent }) => `${count} unresolved ${count === 1 ? 'comment' : 'comments'}${forAgent > 0 ? ` · ${forAgent} for an agent` : ''}`,
   empty: {
-    firstSteps: ['Give your agent a token under “Connect agents”', 'Have it publish a design doc, report or dashboard here', 'Comment right on the page and pick “For agent” to have it make the change'],
+    firstSteps: ['Give your agent a token under “Connect agents”', 'Have it publish a design doc, report or dashboard here', 'Mark comments as suggestions and submit a batch for revision'],
     searchTitle: search => `Nothing found for “${search}”`,
     searchText: 'Search looks at titles, authors\' names and the agent that published each artifact.',
     clearSearch: 'Clear search',
@@ -113,7 +120,7 @@ export default /** @satisfies {import('../messages').Messages['home']} */ ({
       shared: { title: 'Nothing has been shared with you yet', text: 'Artifacts show up here once their authors add you in the share settings.' },
       removed: { title: 'Nothing to restore', text: 'Artifacts you delete stay here for 30 days.' },
       waiting_for_me: { title: 'No comments waiting for your reply', text: 'Comments on your artifacts, and replies to your comments, show up here.' },
-      waiting_for_my_agent: { title: 'No comments for an agent', text: 'When someone picks “For agent” on a comment, your agent sees the work here.' },
+      waiting_for_my_agent: { title: 'No comments for an agent', text: 'Comments marked as suggestions appear here. Submit a batch to request a revision.' },
     },
   },
 })

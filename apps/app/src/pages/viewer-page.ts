@@ -150,6 +150,7 @@ ${PageShell.jsonData('viewer-config', ViewerPage.#viewerConfig(model))}`
       usercontentOrigin: model.usercontentOrigin,
       visibility: summary.sharing.visibility,
       visibilityLabels: ArtifactLabels.visibilityLabels(model.m),
+      audience: ArtifactLabels.sharingBadge(model.m, summary.sharing, model.now),
       permissions: {
         canComment: permissions.canComment,
         canEdit: permissions.canEdit,
@@ -373,6 +374,7 @@ ${PageShell.jsonData('viewer-config', ViewerPage.#viewerConfig(model))}`
   <button type="button" class="viewer-drawer__handle" aria-label="${m.viewer.drawer.handle}" data-drawer-handle></button>
   <div class="viewer-drawer__head">
     <h2 class="viewer-drawer__title" id="viewer-drawer-title" tabindex="-1" data-drawer-title>${m.viewer.drawer.title}</h2>
+    ${model.openedArtifact.permissions.canComment && canReadComments ? html`<button type="button" class="xxd-btn" data-variant="ghost" data-size="sm" data-write-comment>${PageShell.icon('Plus', 14)}${m.viewer.drawer.write}</button>` : ''}
     <button type="button" class="xxd-btn" data-variant="ghost" data-icon-only data-size="sm" aria-label="${m.viewer.drawer.close}" data-close-drawer>${PageShell.icon('X')}</button>
   </div>
   ${canReadComments ? commentsView : ''}
@@ -423,9 +425,10 @@ ${PageShell.jsonData('viewer-config', ViewerPage.#viewerConfig(model))}`
     </div>
     <div class="xxd-dialog__body share-dialog__body" data-share-body><p class="viewer-drawer__status"><span class="xxd-spinner" aria-hidden="true"></span>${m.viewer.share.loading}</p></div>
     <div class="xxd-dialog__actions">
+      <span class="share-dialog__audience" data-share-audience></span>
       <span class="share-dialog__status" role="status" data-share-status></span>
       <button type="button" class="xxd-btn" data-variant="ghost" data-share-to-x>${PageShell.xLogo(14)}${m.viewer.share.toX}</button>
-      <button type="button" class="xxd-btn" data-copy-link data-copy-done="${m.viewer.share.linkCopied}">${PageShell.icon('Copy', 14)}${m.viewer.share.copyLink}</button>
+      <button type="button" class="xxd-btn" data-copy-link disabled data-copy-done="${m.viewer.share.linkCopied}">${PageShell.icon('Copy', 14)}${m.viewer.share.copyLink}</button>
       <button type="button" class="xxd-btn" data-variant="primary" data-close-share>${m.viewer.share.done}</button>
     </div>
   </form>

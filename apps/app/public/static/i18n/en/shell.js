@@ -6,7 +6,7 @@ export default /** @satisfies {import('../messages').Messages['shell']} */ ({
   markAllRead: 'Mark all as read',
   search: {
     open: 'Search pages',
-    placeholder: 'Search pages…',
+    placeholder: 'Search workspace pages…',
     empty: 'No matching pages',
     loading: 'Loading pages…',
     starredPages: 'Starred',

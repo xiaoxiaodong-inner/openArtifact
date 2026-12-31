@@ -67,16 +67,18 @@ export class CommentList extends EventTarget {
   #arrivedIds = new Set()
   #freshId = null
   #orphanedIds = new Set()
+  #canSeeVersions
   #renderWhenIdle = false
 
   /** `handoff` is null for people who cannot edit: an agent acting for them could not change the page. */
-  constructor({ element: listElement, artifactId, threads, drawer, stage, canComment, byTouch, handoff, reviews }) {
+  constructor({ element: listElement, artifactId, threads, drawer, stage, canComment, canSeeVersions, byTouch, handoff, reviews }) {
     super()
     this.#replyDrafts = new ReplyDrafts(artifactId)
     this.#element = listElement
     this.#threads = threads
     this.#drawer = drawer
     this.#stage = stage
+    this.#canSeeVersions = canSeeVersions
     this.#canComment = canComment
     this.#byTouch = byTouch
     this.#handoff = handoff
@@ -287,6 +289,7 @@ export class CommentList extends EventTarget {
     }, folded ? this.#foldedLineOf(thread) : [
       this.#metaOf(thread),
       this.#excerptOf(thread),
+      this.#orphanedIds.has(thread.id) ? this.#recovery(thread) : null,
       element('p', { className: 'comment-thread__body' }, thread.root.body),
       thread.replies.length > 0 ? element('ol', { className: 'comment-replies' }, thread.replies.map(reply => this.#replyElement(thread, reply))) : null,
       isResolved ? CommentList.#resolutionOf(thread.root) : null,
@@ -335,7 +338,7 @@ export class CommentList extends EventTarget {
     const menuItem = (iconName, label, onClick, extra = {}) => element('button', { type: 'button', className: 'xxd-menu__item', role: 'menuitem', onClick, ...extra }, icon(iconName, 14), label)
     const items = [
       this.#reviews && thread.forAgent && !isResolved && !this.#threads.review ? menuItem('Bot', m.viewerClient.review.single, () => this.#reviews.pick([thread])) : null,
-      this.#handoff && !isResolved && !thread.forAgent ? menuItem('Bot', m.viewerClient.handoff.copyOne, () => this.#copyToAgent(null, [thread], m.viewerClient.handoff.copiedOne(thread.number))) : null,
+      this.#handoff && !isResolved && !thread.forAgent && !thread.root.inReview ? menuItem('Bot', m.viewerClient.handoff.copyOne, () => this.#copyToAgent(null, [thread], m.viewerClient.handoff.copiedOne(thread.number))) : null,
       menuItem('Link', m.viewerClient.comments.copyLink, () => this.#copyLink(thread)),
       ...(thread.root.canDelete ? [element('div', { className: 'xxd-menu__sep', role: 'separator' }), menuItem('Trash2', m.viewerClient.comments.delete, () => this.#deleteThread(thread), { 'data-tone': 'danger', 'aria-label': m.viewerClient.comments.deleteLabel(thread.number) })] : []),
     ]
@@ -356,7 +359,7 @@ export class CommentList extends EventTarget {
   // Every comment still open under the filter, ready to paste in one go: what an agent should work through next.
   #handoffBar() {
     const showsWork = this.#filter === 'open' || this.#filter === 'agent'
-    const waiting = this.#threads.all.filter(thread => thread.isCountedIn(this.#filter))
+    const waiting = this.#threads.all.filter(thread => thread.isCountedIn(this.#filter) && !thread.root.inReview && !thread.forAgent)
     if (!this.#handoff || !showsWork || waiting.length === 0) return null
     const copyAll = element('button', {
       type: 'button',
@@ -372,6 +375,16 @@ export class CommentList extends EventTarget {
       element('p', { className: 'agent-handoff__title' }, this.#filter === 'agent' ? m.viewerClient.handoff.waitingAgent(waiting.length) : m.viewerClient.handoff.waitingOpen(waiting.length)),
       copyAll,
       setUp)
+  }
+
+  #recovery(thread) {
+    const action = (label, name) => element('button', {
+      className: 'xxd-btn', type: 'button', 'data-size': 'xs',
+      onClick: () => this.dispatchEvent(new CustomEvent(name, { detail: thread })),
+    }, label)
+    return element('div', { className: 'xxd-cluster comment-recovery' },
+      this.#canSeeVersions && thread.anchor?.version ? action(`${m.viewerClient.comments.original} · v${thread.anchor.version}`, 'original') : null,
+      this.#canComment ? action(m.viewerClient.comments.relocate, 'relocate') : null)
   }
 
   #excerptOf(thread) {

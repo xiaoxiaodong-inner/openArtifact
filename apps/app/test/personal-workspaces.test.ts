@@ -337,7 +337,7 @@ describe('the pages', () => {
 
     const home = await (await app.request('/', { cookie: created.cookie })).text()
 
-    expect(home).toMatch(/<div class="xxd-empty__actions xxd-cluster"><a class="xxd-btn" data-variant="primary" href="\/settings\/agents">连接 agent<\/a><a class="xxd-btn"  href="\/settings\/members">邀请成员<\/a><\/div>/)
+    expect(home).toMatch(/<div class="xxd-empty__actions xxd-cluster"><a class="xxd-btn" data-variant="primary" href="\/settings\/agents">连接 Agent<\/a><a class="xxd-btn"  href="\/settings\/members">邀请成员<\/a><\/div>/)
   })
 
   it('end the workspace settings with leave and delete, and say why a personal workspace has neither', async () => {
