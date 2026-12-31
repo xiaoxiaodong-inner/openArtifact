@@ -32,20 +32,21 @@ const TEXT_CONTENT_TYPES = ['text/', 'application/json', 'image/svg+xml']
 
 /** Converts the files of an API request or response to and from the stored form. */
 export class ArtifactFileJson {
-  /** A version is the complete set of its files, so every upload must include the entry page. */
-  static filesFrom(filesJson: unknown): ArtifactFile[] {
+  /** A version is the complete set of its files, so every upload must include the entry page unless a template injects it. */
+  static filesFrom(filesJson: unknown, options: { requireEntryPage?: boolean } = {}): ArtifactFile[] {
     const isNonEmptyList = Array.isArray(filesJson) && filesJson.length > 0
     if (!isNonEmptyList) throw HttpError.badRequest('files must be a non-empty array')
     if (filesJson.length > MAX_FILES_PER_VERSION) throw HttpError.badRequest(`a version may have at most ${MAX_FILES_PER_VERSION} files`)
-    return ArtifactFileJson.validate(filesJson.map(fileJson => ArtifactFileJson.fileFrom(fileJson)))
+    return ArtifactFileJson.validate(filesJson.map(fileJson => ArtifactFileJson.fileFrom(fileJson)), options)
   }
 
-  static validate(files: ArtifactFile[]): ArtifactFile[] {
+  static validate(files: ArtifactFile[], options: { requireEntryPage?: boolean } = {}): ArtifactFile[] {
+    const requireEntryPage = options.requireEntryPage ?? true
     if (files.length > MAX_FILES_PER_VERSION) throw HttpError.badRequest(`a version may have at most ${MAX_FILES_PER_VERSION} files`)
     const paths = files.map(file => file.path)
     const hasDuplicatePath = new Set(paths).size !== paths.length
     if (hasDuplicatePath) throw HttpError.badRequest('each file path may appear only once')
-    if (!paths.includes(ENTRY_PAGE_PATH)) throw HttpError.badRequest(`files must include ${ENTRY_PAGE_PATH}`)
+    if (requireEntryPage && !paths.includes(ENTRY_PAGE_PATH)) throw HttpError.badRequest(`files must include ${ENTRY_PAGE_PATH}`)
     return files
   }
 

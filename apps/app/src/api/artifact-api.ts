@@ -1,4 +1,4 @@
-import { ArtifactRemoval, ArtifactSlug, type ArtifactFile, type ArtifactSummary, type ArtifactVisibility, type GrantRole, type PublishResult, type ReviewPublication, type VersionOrigin } from '@open-artifact/core'
+import { ArtifactRemoval, ArtifactSlug, OfficialTemplates, type ArtifactFile, type ArtifactSummary, type ArtifactVisibility, type GrantRole, type PublishResult, type ReviewPublication, type VersionOrigin } from '@open-artifact/core'
 import { ArtifactGate, type OpenedArtifact } from '../access/artifact-gate.ts'
 import type { Identity } from '../auth/request-identity.ts'
 import { HttpError, type ErrorCode } from '../http-error.ts'
@@ -34,17 +34,26 @@ export class ArtifactApi {
     this.#context = context
   }
 
-  async create(request: Request, uploaded?: ArtifactFile[]): Promise<Response> {
+  async create(request: Request, uploaded?: ArtifactFile[], parsedBody?: JsonBody): Promise<Response> {
     const timing = new PublishTiming()
     const identity = await this.#context.requireIdentity()
-    const requestBody = await JsonBody.of(request)
+    const requestBody = parsedBody ?? await JsonBody.of(request)
     const title = requestBody.text('title', MAX_TITLE_LENGTH)
     const requestedSlug = requestBody.optionalText('slug', MAX_SLUG_INPUT_LENGTH)
     const visibility = requestBody.oneOf('visibility', VISIBILITIES, 'workspace')
     const workspaceGrantRole = requestBody.oneOf('workspaceGrantRole', GRANT_ROLES, 'commenter')
     const listed = ArtifactApi.#listedOnCreate(requestBody, identity, visibility)
     const publicLinkExpiry = PublicLinkExpiry.of(requestBody, identity, { visibilityBefore: null, visibilityAfter: visibility, savedExpiresAt: null, listedAfter: listed }, Date.now())
-    const files = uploaded ?? ArtifactFileJson.filesFrom(requestBody.raw('files'))
+    const template = requestBody.optionalText('template', 100)
+    const submittedFiles = uploaded ?? ArtifactFileJson.filesFrom(requestBody.raw('files'), { requireEntryPage: template === null })
+    let files: ArtifactFile[]
+    if (template !== null) {
+      const applied = OfficialTemplates.apply(template, submittedFiles)
+      if (!applied.ok) throw new HttpError(applied.status, applied.code, applied.error)
+      files = ArtifactFileJson.validate(applied.files)
+    } else {
+      files = submittedFiles
+    }
     const workspaceId = identity.membership.workspace.workspaceId
     const note = requestBody.optionalText('note', MAX_NOTE_LENGTH)
     const summary = requestBody.optionalText('summary', MAX_SUMMARY_LENGTH)
@@ -69,6 +78,7 @@ export class ArtifactApi {
         listed,
         summary,
         shareText,
+        sourceTemplate: template,
         files,
       })
       return { slug, createdArtifact }
@@ -80,7 +90,7 @@ export class ArtifactApi {
       await this.#context.notifier.notify(identity, createdSummary, { kind: 'public_link_opened_by_agent', expiresAt: publicLinkExpiry.agentDefaultExpiresAt })
     }
     const share = await this.#shareJson(createdArtifact.artifactId, identity, request)
-    const createdJson = { ...createdArtifact, slug, url: this.#context.artifactUrl(createdSummary), visibility, workspaceGrantRole, publicLinkExpiresAt: publicLinkExpiry.expiresAt, listed, share }
+    const createdJson = { ...createdArtifact, slug, url: this.#context.artifactUrl(createdSummary), visibility, workspaceGrantRole, publicLinkExpiresAt: publicLinkExpiry.expiresAt, listed, sourceTemplate: template, share }
     return timing.finish(Response.json(createdJson, { status: 201 }))
   }
 
@@ -210,6 +220,7 @@ export class ArtifactApi {
     const body = batch?.body ?? await JsonBody.of(request)
     const baseVersion = body.positiveInteger('baseVersion', 'pass the version you read')
     if (body.has('force')) throw HttpError.badRequest('patch does not support force')
+    if (body.has('template') && body.raw('template') !== null) throw HttpError.badRequest('template can only be used when creating a new artifact')
     const note = body.optionalText('note', MAX_NOTE_LENGTH)
     timing.mark('input')
     if (batch && summary.version !== baseVersion) throw reviewConflict()
@@ -232,11 +243,12 @@ export class ArtifactApi {
     }, { status: 409 })
   }
 
-  async update(request: Request, artifactId: string, uploaded?: { files: ArtifactFile[]; baseVersion: number }): Promise<Response> {
+  async update(request: Request, artifactId: string, uploaded?: { files: ArtifactFile[]; baseVersion: number; requestBody?: JsonBody }): Promise<Response> {
     const timing = new PublishTiming()
     const identity = await this.#context.requireIdentity()
     const openedArtifact = await this.#context.gate.require(artifactId, identity, request, 'canEdit', 'publish a new version of this artifact')
-    const requestBody = await JsonBody.of(request)
+    const requestBody = uploaded?.requestBody ?? await JsonBody.of(request)
+    if (requestBody.has('template') && requestBody.raw('template') !== null) throw HttpError.badRequest('template can only be used when creating a new artifact')
     const files = uploaded?.files ?? ArtifactFileJson.filesFrom(requestBody.raw('files'))
     const newName = { title: requestBody.optionalText('title', MAX_TITLE_LENGTH), slug: requestBody.optionalText('slug', MAX_SLUG_INPUT_LENGTH) }
     const newSummary = requestBody.optionalText('summary', MAX_SUMMARY_LENGTH)
@@ -284,6 +296,9 @@ export class ArtifactApi {
     const identity = await this.#context.requireIdentity()
     const { summary } = await this.#context.gate.require(artifactId, identity, request, 'canRename', 'rename this artifact')
     const requestBody = await JsonBody.of(request)
+    if (requestBody.has('template') && requestBody.raw('template') !== null) {
+      throw HttpError.badRequest('template can only be used when creating a new artifact')
+    }
     const changesSummary = requestBody.has('summary')
     const changesShareText = requestBody.has('shareText')
     if (!requestBody.has('title') && !requestBody.has('slug') && !changesSummary && !changesShareText) throw HttpError.badRequest('send a title, a slug, a summary, a shareText, or several of them')
@@ -521,6 +536,7 @@ export class ArtifactApi {
       visibility: summary.sharing.visibility,
       author: { userId: summary.authorId, name: names.get(summary.authorId) },
       publishedVia: summary.publishedVia,
+      sourceTemplate: summary.sourceTemplate ?? null,
       updatedAt: summary.updatedAt,
       removal: summary.removal === null ? null : ArtifactApi.#removalJson(summary.removal, names),
       url: permissions.canView ? this.#context.artifactUrl(summary) : null,

@@ -25,6 +25,8 @@ export interface PageOptions {
   description?: string
   /** The one origin this page may frame: the usercontent Worker on the viewer page. */
   frameOrigin?: string
+  /** Allow framing same-origin sandboxed template previews (e.g. /templates/:slug/sandbox/). */
+  allowSelfFrame?: boolean
   /**
    * A page meant for strangers to find: a personal page, or an artifact listed on one. Search engines are told
    * to leave every other page alone, a public link sent to one person included.
@@ -74,7 +76,7 @@ ${(options.styles ?? []).map(style => html`<link rel="stylesheet" href="/static/
         'X-Frame-Options': 'DENY',
         // Other sites learn only our origin, never an artifact's address and the words in it.
         'Referrer-Policy': 'strict-origin-when-cross-origin',
-        'Content-Security-Policy': PageShell.#contentSecurityPolicy(options.frameOrigin),
+        'Content-Security-Policy': PageShell.#contentSecurityPolicy(options.frameOrigin, options.allowSelfFrame),
         ...(options.publicCard ? {} : { 'X-Robots-Tag': 'noindex' }),
         ...options.headers,
       },
@@ -110,14 +112,15 @@ ${options.description ? html`<meta name="twitter:description" content="${options
   }
 
   // Only our own scripts run on app pages, so text from agents or people can never execute here even if escaping slipped.
-  static #contentSecurityPolicy(frameOrigin: string | undefined): string {
+  static #contentSecurityPolicy(frameOrigin: string | undefined, allowSelfFrame = false): string {
+    const frameSources = [frameOrigin ?? null, allowSelfFrame ? "'self'" : null].filter((source): source is string => source !== null)
     return [
       "default-src 'self'",
       "script-src 'self'",
       "style-src 'self' 'unsafe-inline'",
       frameOrigin ? `img-src 'self' data: ${frameOrigin}` : "img-src 'self' data:",
       "connect-src 'self'",
-      `frame-src ${frameOrigin ?? "'none'"}`,
+      `frame-src ${frameSources.length > 0 ? frameSources.join(' ') : "'none'"}`,
       "object-src 'none'",
       "base-uri 'none'",
       "form-action 'self'",

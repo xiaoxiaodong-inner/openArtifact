@@ -53,3 +53,33 @@ export type { Profile, ProfileChange, ProfileRepository } from './profile-reposi
 export { ProfileHandle } from './profile-handle.ts'
 export { DEFAULT_LOCALE, LOCALES, parseLocale } from './locale.ts'
 export type { Locale } from './locale.ts'
+export {
+  DOCS_GUIDE_V1_APP_JS,
+  DOCS_GUIDE_V1_CONTRACT,
+  DOCS_GUIDE_V1_FAVICON_SVG,
+  DOCS_GUIDE_V1_ID,
+  DOCS_GUIDE_V1_MANAGED_PATHS,
+  DOCS_GUIDE_V1_METADATA,
+  DOCS_GUIDE_V1_SAMPLE_GUIDE,
+  DOCS_GUIDE_V1_STYLES,
+  OfficialTemplates,
+  buildDocsGuidePreviewFiles,
+  buildDocsGuideSampleContentFiles,
+  buildDocsGuideShellFiles,
+  renderDocsGuideIndexHtml,
+} from './templates/index.ts'
+export type {
+  GuideBrand,
+  GuideChecklistGroup,
+  GuideChecklistItem,
+  GuideChecklistNavItem,
+  GuideConfig,
+  GuideMarkdownNavItem,
+  GuideNavGroup,
+  GuideNavItem,
+  TemplateApplyErrorCode,
+  TemplateApplyResult,
+  TemplateContract,
+  TemplateId,
+  TemplateMetadata,
+} from './templates/index.ts'

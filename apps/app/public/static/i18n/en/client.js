@@ -41,6 +41,9 @@ export default /** @satisfies {import('../messages').Messages['client']} */ ({
     workspace_quota_reached: 'This workspace has reached its limit on artifacts or storage, so nothing was saved. Remove artifacts you no longer need and try again; see the usage in Workspace settings.',
     workspace_deleted: 'This workspace was deleted.',
     personal_workspace: "A personal workspace can't be left or deleted, and its owner always stays its admin.",
+    template_not_found: 'Unknown official template. List available templates and try again.',
+    template_validation_failed: 'Template content validation failed. Check guide.json and chapter file paths and try again.',
+    template_shell_conflict: 'Omit template shell files (such as index.html, styles.css, app.js) when creating from a template; submit only content files.',
   },
   removal: {
     takeDown: {
@@ -81,6 +84,8 @@ export default /** @satisfies {import('../messages').Messages['client']} */ ({
     artifactCount: count => plural(count, 'artifact', 'artifacts'),
     linkCopied: 'Link copied',
     copyFailed: "Couldn't copy link. Please try again.",
+    templatePromptCopied: 'Copied agent prompt',
+    templatePromptCopyFailed: "Couldn't copy prompt. Please try again.",
     starred: title => `Starred “${title}”`,
     unstarred: title => `Removed star from “${title}”`,
     starFailed: message => `Couldn't update star. ${message}`,

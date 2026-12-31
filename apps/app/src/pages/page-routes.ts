@@ -1,4 +1,4 @@
-import { ArtifactPath, CommentThread, parseLocale, PublicLinkPassword, WorkspaceDeletion, type ArtifactPage, type ArtifactSummary, type Invite } from '@open-artifact/core'
+import { ArtifactPath, CommentThread, OfficialTemplates, parseLocale, PublicLinkPassword, WorkspaceDeletion, type ArtifactPage, type ArtifactSummary, type Invite } from '@open-artifact/core'
 import { ArtifactGate, type OpenedArtifact } from '../access/artifact-gate.ts'
 import type { ApiContext } from '../api/api-context.ts'
 import { DeploymentApi } from '../api/deployment-api.ts'
@@ -29,6 +29,7 @@ import {
   type WorkspaceAdministration,
 } from './settings-page.ts'
 import { ALL_SETTINGS_SECTIONS, type SettingsSection } from './settings-sections.ts'
+import { TemplatePreviewPage } from './template-preview-page.ts'
 import { ViewerPage, type Byline, type OlderVersion, type ViewerModel } from './viewer-page.ts'
 
 const UNLOCK_COOKIE_SECONDS = 30 * 24 * 60 * 60
@@ -384,6 +385,20 @@ export class PageRoutes {
       this.#context.deploymentConfig.publishesPerPersonPerDay ?? PUBLISHES_PER_PERSON_PER_DAY,
     )
     return new Response(guide.file('llms-txt').content, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+  }
+
+  /** Public read-only live preview page for an official starter template. */
+  async templatePreview(slug: string): Promise<Response> {
+    const template = OfficialTemplates.findBySlug(slug)
+    const m = await this.#context.messages()
+    if (!template) return MessagePages.unknownAddress(m, 404)
+    const identity = await this.#context.identity()
+    return TemplatePreviewPage.render({ m, identity, template })
+  }
+
+  /** Sandboxed static asset server for official template live previews. */
+  templateSandbox(request: Request, slug: string, filePath: string | undefined): Response {
+    return TemplatePreviewPage.sandboxFile(request, slug, filePath, this.#context.appOrigin)
   }
 
   static #contentQuery(searchParams: URLSearchParams): ContentQuery {

@@ -24,6 +24,8 @@ const VIEWER = new URLPattern({ pathname: '/a/:segment' })
 const FULL_VIEW = new URLPattern({ pathname: '/a/:segment/full' })
 const UNLOCK = new URLPattern({ pathname: '/a/:segment/unlock' })
 const SETTINGS = new URLPattern({ pathname: '/settings{/:section}?' })
+const TEMPLATE_SANDBOX = /^\/templates\/([^/]+)\/sandbox(?:\/(.*))?$/
+const TEMPLATE_PREVIEW = new URLPattern({ pathname: '/templates/:slug' })
 const INVITE = new URLPattern({ pathname: '/invite/:inviteCode' })
 const PERSONAL_PAGE = new URLPattern({ pathname: '/@:handle' })
 const ARTIFACT_CARD = new URLPattern({ pathname: '/a/:segment/card.png' })
@@ -154,6 +156,16 @@ export class AppRoutes {
     if (personalPageMatch) return pageRoutes.personalPage(request, decodeURIComponent(personalPageMatch.pathname.groups.handle ?? ''))
     const settingsMatch = SETTINGS.exec(requestUrl)
     if (settingsMatch) return pageRoutes.settings(request, settingsMatch.pathname.groups.section)
+    const templateSandboxMatch = TEMPLATE_SANDBOX.exec(requestUrl.pathname)
+    if (templateSandboxMatch) {
+      return pageRoutes.templateSandbox(
+        request,
+        decodeURIComponent(templateSandboxMatch[1] ?? ''),
+        templateSandboxMatch[2],
+      )
+    }
+    const templatePreviewMatch = TEMPLATE_PREVIEW.exec(requestUrl)
+    if (templatePreviewMatch) return pageRoutes.templatePreview(decodeURIComponent(templatePreviewMatch.pathname.groups.slug ?? ''))
     return MessagePages.unknownAddress(await context.messages(), 404)
   }
 

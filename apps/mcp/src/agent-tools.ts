@@ -13,7 +13,7 @@ interface ToolDefinition {
 
 const FILES_SCHEMA = {
   type: 'array',
-  description: 'The complete set of files of the version. Must include index.html; link other files with relative paths.',
+  description: 'The complete set of files of the version. Must include index.html unless template is specified on creation; link other files with relative paths.',
   minItems: 1,
   items: {
     type: 'object',
@@ -75,6 +75,10 @@ const PUBLISH_FIELDS = {
     description: 'Only when the person asks to put it on their personal page (/@name), where strangers and search engines find it. Needs visibility public_link and a full-access token; the link then does not expire.',
   },
   slug: SLUG,
+  template: {
+    type: 'string',
+    description: 'Optional official starter template ID (e.g. "docs-guide@v1") for Copy-on-Create on new artifacts. When set, upload only content files (such as guide.json and chapters/*.md) and omit template shell files.',
+  },
   summary: SUMMARY,
   shareText: SHARE_TEXT,
   note: NOTE,
@@ -243,6 +247,24 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     },
   },
   {
+    name: 'list_templates',
+    description: 'List official Copy-on-Create starter templates (IDs, versions, summaries, preview URLs, and required files).',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'get_template',
+    description: 'Read an official template authoring contract (mode="contract", compact JSON <= 2 KB, default) or complete reference files (mode="files").',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Template ID, e.g. "docs-guide@v1".' },
+        mode: { type: 'string', enum: ['contract', 'files'], default: 'contract' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'get_guide',
     description: 'Read the full guide: page rules, the CDN allowlist, the shared data SDK, and the update and comment workflows.',
     inputSchema: { type: 'object', properties: {} },
@@ -289,6 +311,10 @@ export class AgentTools {
         return this.#listComments(toolArguments)
       case 'reply_comment':
         return this.#replyComment(toolArguments)
+      case 'list_templates':
+        return AgentTools.#result(await this.#appClient.call('GET', '/api/templates'), 'Official templates:')
+      case 'get_template':
+        return this.#getTemplate(toolArguments)
       case 'get_guide':
         return AgentTools.#result(await this.#appClient.call('GET', '/llms.txt'), '')
       default:
@@ -326,15 +352,15 @@ export class AgentTools {
   }
 
   async #finishUpload(args: Record<string, unknown>): Promise<ToolResult> {
-    const { uploadId, title, slug, visibility, workspaceGrantRole, note, publicLinkExpiresAt, listed, summary, shareText } = args
+    const { uploadId, title, slug, template, visibility, workspaceGrantRole, note, publicLinkExpiresAt, listed, summary, shareText } = args
     if (typeof uploadId !== 'string' || !UPLOAD_ID.test(uploadId)) return AgentTools.#error('Use the uploadId from prepare_upload')
-    const result = await this.#appClient.call('POST', `/api/uploads/${uploadId}/finish`, { title, slug, visibility, workspaceGrantRole, note, publicLinkExpiresAt, listed, summary, shareText })
+    const result = await this.#appClient.call('POST', `/api/uploads/${uploadId}/finish`, { title, slug, template, visibility, workspaceGrantRole, note, publicLinkExpiresAt, listed, summary, shareText })
     return AgentTools.#result(result, 'Published. Share the url with the person:')
   }
 
   async #publish(toolArguments: Record<string, unknown>): Promise<ToolResult> {
-    const { title, slug, files, visibility, workspaceGrantRole, note, publicLinkExpiresAt, listed, summary, shareText } = toolArguments
-    const published = await this.#appClient.call('POST', '/api/artifacts', { title, slug, files, visibility, workspaceGrantRole, note, publicLinkExpiresAt, listed, summary, shareText })
+    const { title, slug, template, files, visibility, workspaceGrantRole, note, publicLinkExpiresAt, listed, summary, shareText } = toolArguments
+    const published = await this.#appClient.call('POST', '/api/artifacts', { title, slug, template, files, visibility, workspaceGrantRole, note, publicLinkExpiresAt, listed, summary, shareText })
     return AgentTools.#result(published, 'Published. Share the url with the person:')
   }
 
@@ -395,6 +421,21 @@ export class AgentTools {
     const reply = await this.#appClient.call('POST', `/api/artifacts/${AgentTools.#segment(artifactId)}/comments`, { body, parentId: commentId, resolve })
     if (reply.status !== 201) return AgentTools.#result(reply, '')
     return AgentTools.#text(resolve ? 'Replied and marked the comment resolved.' : 'Replied.')
+  }
+
+  async #getTemplate(toolArguments: Record<string, unknown>): Promise<ToolResult> {
+    const id = typeof toolArguments.id === 'string' ? toolArguments.id.trim() : ''
+    if (!id || id === '.' || id === '..' || id.includes('/')) {
+      return AgentTools.#error('id must be a valid template ID, e.g. "docs-guide@v1"')
+    }
+    const mode = toolArguments.mode === undefined ? 'contract' : toolArguments.mode
+    if (mode !== 'contract' && mode !== 'files') return AgentTools.#error('mode must be "contract" or "files"')
+    const response = await this.#appClient.call('GET', `/api/templates/${encodeURIComponent(id)}?mode=${mode}`)
+    if (response.status === 200 && mode === 'contract') {
+      const compact = typeof response.body === 'string' ? response.body : JSON.stringify(response.body)
+      return AgentTools.#text(compact)
+    }
+    return AgentTools.#result(response, '')
   }
 
   // An id is sent as one path segment, so a crafted id cannot reach a different API route.
