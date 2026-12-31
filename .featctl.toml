@@ -1,0 +1,61 @@
+version = 2
+
+[forge]
+provider = "github"
+auto_merge = "off"
+base_branch = "main"
+
+[preview]
+provider = "command"
+up_command = ""
+smoke_command = ""
+url_pattern = "https://preview-{id}.local"
+
+[verification]
+l1_command = "pnpm run check:storage-boundary && pnpm run check:no-hardcoded-cjk && pnpm run typecheck"
+l2_command = "pnpm run test"
+l3_e2e_command = "pnpm run test:template-smoke"
+l1_requires_env = []
+l2_requires_env = []
+l3_requires_env = []
+mutation_min_kill_rate = 0.80
+protected_invariant_paths = [
+  "packages/core/test/artifact-access*",
+  "scripts/check-storage-boundary.mjs",
+  "scripts/check-no-hardcoded-cjk.mjs",
+]
+migration_paths = ["packages/storage-cloudflare/migrations/**"]
+ui_paths = [
+  "**/*.html",
+  "**/*.css",
+  "apps/app/src/pages/**",
+  "apps/app/public/static/**",
+  "packages/core/src/templates/**",
+]
+require_visual_evidence = "auto"
+lockfiles = ["pnpm-lock.yaml"]
+
+[verification.scoped_test_map]
+"packages/core/**" = "pnpm --filter @open-artifact/core test"
+"packages/storage-cloudflare/**" = "pnpm --filter @open-artifact/storage-cloudflare test"
+"apps/app/**" = "pnpm --filter @open-artifact/app test"
+"apps/mcp/**" = "pnpm --filter @open-artifact/mcp test"
+"apps/usercontent/**" = "pnpm --filter @open-artifact/usercontent test"
+"cli/**" = "node --test cli/test/*.test.mjs"
+
+[risk_rules]
+tier3_paths = [
+  "apps/app/src/auth/**",
+  "apps/app/src/access/**",
+  "apps/usercontent/src/**",
+]
+tier2_paths = [
+  "packages/storage-cloudflare/migrations/**",
+  "apps/app/src/api/**",
+  "apps/mcp/src/**",
+]
+
+[checker]
+command = ""
+enforce = true
+timeout_sec = 600
